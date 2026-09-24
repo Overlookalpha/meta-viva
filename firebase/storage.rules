@@ -1,0 +1,63 @@
+rules_version = '2';
+
+// Regras do Firebase Storage — Meta Viva (substitui o Supabase para NOVOS anexos).
+// NÃO PUBLICADAS EM PRODUÇÃO. Ver docs/v2/STORAGE.md.
+//
+// Estrutura:
+//   usuarios/{uid}/anexos/contas/{arquivo}         conta/boleto/fatura enviado pelo usuário
+//   usuarios/{uid}/anexos/comprovantes/{arquivo}   comprovante de pagamento (futuro)
+//   usuarios/{uid}/anexos/legado-supabase/{...}    cópia recuperada do Supabase (só backend grava)
+//   usuarios/{uid}/perfil/{arquivo}                foto de perfil / fundo (futuro, tira base64 do Firestore)
+//
+// Nada é apagado nem sobrescrito pelo cliente nesta fase: preservação primeiro.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function ehDono(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function tamanhoAte(mb) {
+      return request.resource.size < mb * 1024 * 1024;
+    }
+
+    function ehImagemOuPdf() {
+      return request.resource.contentType.matches('image/(jpeg|png|webp|heic|heif|gif)')
+        || request.resource.contentType == 'application/pdf';
+    }
+
+    function nomeSeguro(arquivo) {
+      return arquivo.matches('^[A-Za-z0-9._-]{1,200}$');
+    }
+
+    match /usuarios/{uid}/anexos/{pasta}/{arquivo} {
+      allow read: if ehDono(uid);
+      allow create: if ehDono(uid)
+        && resource == null   // nunca sobrescreve um arquivo existente
+        && pasta in ['contas', 'comprovantes']
+        && nomeSeguro(arquivo)
+        && tamanhoAte(10)
+        && ehImagemOuPdf();
+      allow update, delete: if false;
+    }
+
+    // Cópias recuperadas do Supabase: o dono lê, só o backend (Admin SDK) grava.
+    match /usuarios/{uid}/anexos/legado-supabase/{caminho=**} {
+      allow read: if ehDono(uid);
+      allow write: if false;
+    }
+
+    match /usuarios/{uid}/perfil/{arquivo} {
+      allow read: if ehDono(uid);
+      allow create: if ehDono(uid)
+        && resource == null
+        && nomeSeguro(arquivo)
+        && tamanhoAte(2)
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow update, delete: if false;
+    }
+
+    // Qualquer outro caminho: negado.
+  }
+}

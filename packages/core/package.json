@@ -1,0 +1,17 @@
+{
+  "name": "@metaviva/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Regras de negócio puras do Meta Viva (sem DOM, sem Firebase) — compartilhadas entre site, app móvel, backend e migração.",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

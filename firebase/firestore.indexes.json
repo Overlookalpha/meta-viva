@@ -1,0 +1,48 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "movimentos",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "mesRef", "order": "ASCENDING" },
+        { "fieldPath": "ocorridoEm", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "movimentos",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "categoriaId", "order": "ASCENDING" },
+        { "fieldPath": "ocorridoEm", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "contas",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "vencimento", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "contas",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "vencimento", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "movimentos",
+      "fieldPath": "legado",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contas",
+      "fieldPath": "legado",
+      "indexes": []
+    }
+  ]
+}

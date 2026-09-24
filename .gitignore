@@ -1,0 +1,25 @@
+# Dependências
+node_modules/
+__pycache__/
+*.pyc
+
+# DADOS REAIS — nunca versionar (o repositório é público)
+backups/
+relatorios/
+*.ndjson
+inventario*.json
+
+# Credenciais — nunca versionar
+.env
+.env.*
+*service-account*.json
+*-firebase-adminsdk-*.json
+credenciais*.json
+
+# Logs de emulador / ferramentas
+firebase-debug.log
+firestore-debug.log
+storage-debug.log
+ui-debug.log
+*.log
+.netlify/

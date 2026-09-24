@@ -1698,6 +1698,14 @@ let answers = [];
 let userProfile = "";
 let emojiSelecionado = "🎯";
 let desafios = [];
+// 🔥 Resultado do questionário feito ANTES de criar a conta. Fica fora de
+// resetarEstadoLocal() de propósito: o login dispara esse reset, e antes
+// isso apagava as respostas — todo mundo virava "Em Evolução".
+let quizPerfilPendente = null;
+// 🔥 Trava de segurança: só salva no Firestore depois que o estado da conta
+// foi carregado do servidor (ou é uma conta nova). Evita gravar arrays
+// vazios da memória por cima dos dados reais.
+let estadoCarregadoDoServidor = false;
 const mapaEmojis = {
   "viagem": "✈️",
   "viajar": "✈️",
@@ -1958,35 +1966,10 @@ function atualizarCardsHome(){
   if(elEntrada) elEntrada.innerText = moedaUsuario + " " + totais.entradas.toFixed(2);
   if(elSaida) elSaida.innerText = moedaUsuario + " " + totais.saidas.toFixed(2);
 }
-async function salvarEstadoCompleto(){
-
-  const user = auth.currentUser;
-  if(!user) return;
-
-  await updateDoc(doc(db, "usuarios", user.uid), {
-
-    saldo: saldo,
-    reserva: valorGuardado,
-    rendaBase: rendaMensalBase,
-    moeda: moedaUsuario,
-    perfil: userProfile,
-    meta: metaMensal,
-
-    entradas: historicoEntradas,
-    saidas: historicoSaidas,
-    categorias: categorias,
-    contas: contas,
-    desafios: desafios,
-
-    sistema10: {
-      ativo: sistema10Ativo,
-      pendenteEntradas: pendenteEntradas,
-      pendenteSaidas: pendenteSaidas
-    }
-
-  });
-
-}
+// A versão real de salvarEstadoCompleto fica no <script type="module"> lá
+// embaixo (ela substitui esta). Esta antiga gravava sem try/catch e sem
+// vários campos; virou um stub para nunca ser usada por engano.
+async function salvarEstadoCompleto(){}
 function selecionarEmoji(emoji){
 
   emojiSelecionado = emoji;
@@ -2164,6 +2147,10 @@ function resetarEstadoLocal(){
   fotoPerfilAtual = "";
   aplicarTema("verde", false);
 
+  estadoCarregadoDoServidor = false;
+  const checkSistema10 = document.getElementById("toggleSistema10");
+  if(checkSistema10) checkSistema10.checked = false;
+
   mesReferenciaCategorias = new Date().getMonth() + 1;
   anoReferenciaCategorias = new Date().getFullYear();
 
@@ -2309,7 +2296,11 @@ function generateProfile() {
 function showResult(){
 
   generateProfile();
-  console.log(answers);
+  // Guarda o resultado para usar depois do cadastro (ver quizPerfilPendente)
+  quizPerfilPendente = {
+    perfil: userProfile,
+    respostas: answers.map(function(r){ return (r || []).slice(); })
+  };
   document.getElementById("quiz").classList.add("hidden");
   document.getElementById("result").classList.remove("hidden");
 
@@ -2341,8 +2332,13 @@ function goToHome(){
     metaMensal = rendaMensalBase * plano.porcentagem;
   }
 
-  generateProfile();
-  console.log("Perfil gerado:", userProfile);
+  // 🔥 CORREÇÃO: antes chamava generateProfile() SEMPRE, e como as respostas
+  // do questionário já tinham sido apagadas no login, o perfil salvo da
+  // conta era trocado por "Em Evolução" a cada acesso. Agora o perfil
+  // carregado do Firestore é respeitado; só gera se não existir nenhum.
+  if(!userProfile){
+    generateProfile();
+  }
 
   document.getElementById("setupRenda").classList.add("hidden");
   document.getElementById("login").classList.add("hidden");
@@ -2861,17 +2857,61 @@ function atualizarParcelasVisuais(){
 }
  async function confirmarRenda(){
 
+  // 🔥 Nunca configurar por cima do paywall
+  const paywallAberto = !document.getElementById("paywall").classList.contains("hidden");
+  if(paywallAberto) return;
+
   let valor = parseFloat(document.getElementById("rendaInput").value);
-  moedaUsuario = document.getElementById("moedaSelect").value;
+  const moedaEscolhida = document.getElementById("moedaSelect").value;
 
   if(isNaN(valor) || valor <= 0){
     alert("Digite um valor válido.");
     return;
   }
 
+  const user = auth.currentUser;
+  if(!user){
+    alert("Entre na sua conta para continuar.");
+    return;
+  }
+
+  // 🔥 CORREÇÃO: antes esta tela gravava saldo/reserva da MEMÓRIA (zerados)
+  // por cima do documento, e podia aparecer para quem já tinha conta
+  // (corrida no login). Agora ela lê o documento antes e nunca sobrescreve
+  // dados existentes.
+  const ref = doc(db, "usuarios", user.uid);
+  let existente = null;
+  try{
+    const snap = await getDoc(ref);
+    existente = snap.exists() ? snap.data() : null;
+  } catch(error){
+    alert("Não foi possível verificar sua conta agora. Verifique a internet e tente de novo.");
+    return;
+  }
+
+  if(existente && existente.rendaBase && existente.perfil){
+    // Conta já configurada: não grava nada, só carrega os dados reais.
+    location.reload();
+    return;
+  }
+
+  const listaTemItens = function(v){ return Array.isArray(v) && v.length > 0; };
+  const temDadosAntigos = !!existente && (
+    listaTemItens(existente.entradas) || listaTemItens(existente.saidas) ||
+    listaTemItens(existente.contas) || listaTemItens(existente.categorias) ||
+    listaTemItens(existente.desafios) || listaTemItens(existente.reservaHistorico) ||
+    (typeof existente.saldo === "number" && existente.saldo !== 0) ||
+    (typeof existente.reserva === "number" && existente.reserva !== 0)
+  );
+
+  moedaUsuario = moedaEscolhida;
   rendaMensalBase = valor;
 
-  // 🔥 Gera perfil se ainda não estiver gerado
+  // Usa o resultado do questionário feito antes do cadastro, se houver
+  if(!userProfile && quizPerfilPendente){
+    userProfile = quizPerfilPendente.perfil;
+    answers = quizPerfilPendente.respostas;
+  }
   if(!userProfile){
     generateProfile();
   }
@@ -2882,25 +2922,46 @@ function atualizarParcelasVisuais(){
     metaMensal = rendaMensalBase * plano.porcentagem;
   }
 
-  gerarCategoriasBase();
-
-  // 🔥🔥🔥 SALVAR NO FIRESTORE AQUI 🔥🔥🔥
-  const user = auth.currentUser;
-
-  if(user){
-    await setDoc(doc(db, "usuarios", user.uid), {
-      rendaBase: rendaMensalBase,
-      saldo: saldo,
-      reserva: valorGuardado,
-      moeda: moedaUsuario,
-      perfil: userProfile,
-      meta: metaMensal
-    }, { merge: true });
+  const dadosNovos = {
+    rendaBase: rendaMensalBase,
+    moeda: moedaUsuario,
+    perfil: userProfile,
+    meta: metaMensal
+  };
+  // Saldo e reserva só são criados se ainda não existirem no documento
+  if(!existente || !("saldo" in existente)) dadosNovos.saldo = 0;
+  if(!existente || !("reserva" in existente)) dadosNovos.reserva = 0;
+  if(!existente){
+    dadosNovos.criadoEm = serverTimestamp();
+    dadosNovos.email = user.email || "";
   }
+
+  try{
+    await setDoc(ref, dadosNovos, { merge: true });
+  } catch(error){
+    console.log("Erro ao salvar configuração:", error);
+    alert("Não foi possível salvar agora. Tente novamente em instantes.");
+    return;
+  }
+
+  quizPerfilPendente = null;
+
+  if(temDadosAntigos){
+    // Conta com histórico: recarrega para trazer TUDO do servidor em vez de
+    // continuar com a memória vazia.
+    location.reload();
+    return;
+  }
+
+  saldo = 0;
+  valorGuardado = 0;
+  gerarCategoriasBase();
+  estadoCarregadoDoServidor = true;
 
   document.getElementById("setupRenda").classList.add("hidden");
 
   goToHome();
+  salvarEstadoCompleto();
 }
   function atualizarTelaCategorias(){
 
@@ -3993,7 +4054,7 @@ async function abrirAnexoConta(index){
   modal.style.display = "block";
 
   try{
-    urlAnexoContaAtual = conta.anexo.url || await window.obterUrlArquivoConta(conta.anexo.caminho);
+    urlAnexoContaAtual = await window.obterUrlArquivoConta(conta.anexo);
 
     if(ehPdf){
       const frame = document.createElement("iframe");
@@ -4013,7 +4074,13 @@ async function abrirAnexoConta(index){
   } catch(error){
     console.log("Erro ao abrir a conta:", error);
     preview.innerHTML = "<p style='padding:20px;text-align:center;'>Não foi possível abrir este arquivo.</p>";
-    status.innerText = "Falha ao acessar o arquivo protegido. Entre novamente no aplicativo e tente de novo.";
+    if(conta.anexo.provedor === "supabase"){
+      // Anexo guardado no serviço antigo (Supabase), hoje fora do ar.
+      // A referência NÃO foi apagada: se o serviço voltar, ele reaparece.
+      status.innerText = "Este anexo foi guardado no serviço antigo de arquivos, que está temporariamente indisponível. Ele não foi apagado.";
+    } else {
+      status.innerText = "Falha ao acessar o arquivo protegido. Entre novamente no aplicativo e tente de novo.";
+    }
   }
 }
 
@@ -4026,6 +4093,9 @@ function fecharLeitorConta(){
     modal.style.display = "";
   }
   contaLeituraAtualIndex = null;
+  if(urlAnexoContaAtual && urlAnexoContaAtual.startsWith("blob:")){
+    URL.revokeObjectURL(urlAnexoContaAtual);
+  }
   urlAnexoContaAtual = "";
 }
 
@@ -4261,11 +4331,16 @@ async function lerDadosDaConta(){
   // 🔥 Ordena por data de vencimento (mais próxima primeiro), sem perder
   // o índice original — os botões "Pagar"/"Excluir" precisam continuar
   // apontando pra posição certa dentro do array `contas` de verdade.
-  let indicesOrdenados = contas.map((c, i) => i);
+  // Só as pendentes aqui; as pagas vão para a seção "Contas pagas" abaixo.
+  let indicesOrdenados = contas.map((c, i) => i).filter((i) => !contas[i].paga);
 
   indicesOrdenados.sort(function(a, b){
     return new Date(contas[a].vencimento) - new Date(contas[b].vencimento);
   });
+
+  if(indicesOrdenados.length === 0){
+    container.innerHTML = "Nenhuma conta pendente.";
+  }
 
   indicesOrdenados.forEach((index) => {
 
@@ -4330,6 +4405,60 @@ div.innerHTML =
 
   });
 
+  renderizarContasPagas(container);
+}
+
+// ✅ Histórico de contas pagas (antes elas eram apagadas ao pagar).
+function renderizarContasPagas(container){
+
+  const pagas = contas
+    .map(function(c, i){ return i; })
+    .filter(function(i){ return contas[i].paga; })
+    .sort(function(a, b){
+      return String(contas[b].pagaEm || "").localeCompare(String(contas[a].pagaEm || ""));
+    });
+
+  if(pagas.length === 0) return;
+
+  const titulo = document.createElement("h3");
+  titulo.innerText = "✅ Contas pagas";
+  titulo.style.marginTop = "25px";
+  container.appendChild(titulo);
+
+  pagas.forEach(function(index){
+    const conta = contas[index];
+    const div = document.createElement("div");
+    div.style.cssText = "background:rgba(255,255,255,0.05);padding:12px 15px;border-radius:10px;margin-bottom:10px;opacity:0.85;";
+
+    const nome = document.createElement("strong");
+    nome.textContent = conta.nome;
+    div.appendChild(nome);
+
+    const detalhes = document.createElement("div");
+    detalhes.style.cssText = "font-size:14px;margin-top:4px;";
+    const dataPagamento = conta.pagaEm ? new Date(conta.pagaEm).toLocaleDateString("pt-PT") : "—";
+    detalhes.textContent =
+      "Valor: " + moedaUsuario + " " + Number(conta.valor).toFixed(2) +
+      " · Vencimento: " + conta.vencimento +
+      " · Paga em " + dataPagamento;
+    div.appendChild(detalhes);
+
+    if(conta.anexo && (conta.anexo.caminho || conta.anexo.url)){
+      const botaoAnexo = document.createElement("button");
+      botaoAnexo.textContent = "📎 Visualizar conta";
+      botaoAnexo.style.cssText = "background:#229ED9;border:none;padding:6px 10px;border-radius:6px;color:white;margin-top:8px;";
+      botaoAnexo.onclick = function(){ abrirAnexoConta(index); };
+      div.appendChild(botaoAnexo);
+    }
+
+    const botaoExcluir = document.createElement("button");
+    botaoExcluir.textContent = "🗑 Excluir do histórico";
+    botaoExcluir.style.cssText = "background:#ff4d4f;border:none;padding:6px 10px;border-radius:6px;color:white;margin-top:8px;margin-left:8px;";
+    botaoExcluir.onclick = function(){ excluirConta(index); };
+    div.appendChild(botaoExcluir);
+
+    container.appendChild(div);
+  });
 }
 
   function atualizarResumoContas(){
@@ -4480,11 +4609,13 @@ async function salvarNovaConta(){
   salvarEstadoCompleto();
 }
  function pagarConta(index){
-console.log("clicou pagarConta");
 
   verificarResetMensalCategorias();
 
   const conta = contas[index];
+
+  // Proteção contra clique duplo / conta já paga
+  if(!conta || conta.paga) return;
 
   if(conta.valor > saldo){
     alert("Saldo insuficiente para pagar esta conta.");
@@ -4549,27 +4680,22 @@ if(sistema10Ativo){
 
   }
 
-  // 🗑 Remove a conta atual (paga)
-  const anexoRemovido = conta.anexo || null;
-  contas.splice(index, 1);
-  excluirAnexoSeNaoUsado(anexoRemovido);
+  // ✅ CORREÇÃO: a conta paga NÃO é mais apagada (nem o anexo dela). Ela
+  // fica marcada como paga e continua no histórico. Contas pagas antes
+  // desta correção já tinham sido removidas pelo app antigo — nada é
+  // recalculado para trás.
+  conta.paga = true;
+  conta.pagaEm = new Date().toISOString();
 
   atualizarListaContas();
   atualizarResumoContas();
   salvarEstadoCompleto();
 }
+  // Antes apagava o arquivo do Supabase ao pagar/excluir a conta. Agora
+  // nenhum anexo é apagado pelo app (preservação dos dados; o Storage novo
+  // nem permite apagar pelo navegador).
   function excluirAnexoSeNaoUsado(anexo){
-  if(!anexo || anexo.provedor !== "supabase" || !anexo.caminho) return;
-
-  const aindaUsado = contas.some(function(item){
-    return item.anexo && item.anexo.caminho === anexo.caminho;
-  });
-
-  if(aindaUsado || typeof window.excluirArquivoConta !== "function") return;
-
-  window.excluirArquivoConta(anexo.caminho).catch(function(error){
-    console.log("Não foi possível apagar o anexo:", error);
-  });
+  return;
 }
 
   function excluirConta(index){
@@ -4647,9 +4773,11 @@ if(sistema10Ativo){
     alert("Sistema 10% ativado.");
   } else {
     alert("Sistema 10% desativado.");
-    salvarEstadoCompleto();
   }
 
+  // ✅ CORREÇÃO: antes só salvava ao DESATIVAR — ativar se perdia ao
+  // recarregar a página.
+  salvarEstadoCompleto();
 }
 
   function atualizarSistema10Visual(){
@@ -4704,6 +4832,9 @@ if(sistema10Ativo){
   // 🔥 Move dinheiro do saldo para reserva
   saldo -= valor;
   valorGuardado += valor;
+  // ✅ CORREÇÃO: registra o movimento (como "Guardar Valor" já fazia), para
+  // contar no "guardado este mês" e na meta. Só vale daqui para frente.
+  registrarMovimentoReserva(valor);
 
   // 🔥 Desconta proporcionalmente dos pendentes
   if(valor <= pendenteEntradas){
@@ -4723,6 +4854,7 @@ if(sistema10Ativo){
   document.getElementById("reservaValor").innerText = moedaUsuario + " " + valorGuardado.toFixed(2);
 
   atualizarSistema10Visual();
+  atualizarProgresso();
   document.getElementById("valorSepararManualInput").value = "";
   salvarEstadoCompleto();
 }
@@ -5622,8 +5754,16 @@ import {
   doc,
   setDoc,
   updateDoc,
-  getDoc
+  getDoc,
+  serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+import {
+  getStorage,
+  ref as storageRef,
+  uploadBytes,
+  getBlob
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyC1LKzVFQgGhn7D58wrf8PiimVKXAh_YlM",
@@ -5639,61 +5779,85 @@ const auth = getAuth(app);
 await setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
 
-const supabaseStorageClient = window.supabase.createClient(
-  "https://gmvvubhgokrvlirjefra.supabase.co",
-  "sb_publishable_zIe4KAbKD-tift2NGcwyAw_GIa6OUM5",
-  {
-    accessToken: async function(){
-      return auth.currentUser ? await auth.currentUser.getIdToken(false) : null;
-    }
-  }
-);
+const storage = getStorage(app);
 
+// 🔥 Supabase antigo: o projeto está inacessível. O cliente só é criado sob
+// demanda (e nunca derruba o app se o script do Supabase não carregar). As
+// referências antigas continuam nas contas para uma recuperação futura
+// (docs/v2/RECUPERACAO-ANEXOS-SUPABASE.md).
+let supabaseStorageClient = null;
+function clienteSupabaseLegado(){
+  if(!supabaseStorageClient && window.supabase && typeof window.supabase.createClient === "function"){
+    supabaseStorageClient = window.supabase.createClient(
+      "https://gmvvubhgokrvlirjefra.supabase.co",
+      "sb_publishable_zIe4KAbKD-tift2NGcwyAw_GIa6OUM5",
+      {
+        accessToken: async function(){
+          return auth.currentUser ? await auth.currentUser.getIdToken(false) : null;
+        }
+      }
+    );
+  }
+  return supabaseStorageClient;
+}
+
+function tipoDoArquivo(arquivo){
+  if(arquivo.type) return arquivo.type;
+  const nome = (arquivo.name || "").toLowerCase();
+  if(nome.endsWith(".pdf")) return "application/pdf";
+  if(nome.endsWith(".jpg") || nome.endsWith(".jpeg")) return "image/jpeg";
+  if(nome.endsWith(".png")) return "image/png";
+  if(nome.endsWith(".heic")) return "image/heic";
+  return "application/octet-stream";
+}
+
+// NOVOS anexos vão para o Firebase Storage (regras em firebase/storage.rules):
+// usuarios/{uid}/anexos/contas/{timestamp}_{nome}
 async function uploadArquivoConta(arquivo){
   const user = auth.currentUser;
   if(!user) throw new Error("Usuário não autenticado.");
 
-  const nomeSeguro = arquivo.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const caminho = user.uid + "/" + Date.now() + "_" + nomeSeguro;
+  const nomeSeguro = (arquivo.name || "arquivo").replace(/[^a-zA-Z0-9._-]/g, "_").slice(-150);
+  const caminho = "usuarios/" + user.uid + "/anexos/contas/" + Date.now() + "_" + nomeSeguro;
+  const tipo = tipoDoArquivo(arquivo);
 
-  const resultado = await supabaseStorageClient.storage
-    .from("contas")
-    .upload(caminho, arquivo, {
-      contentType: arquivo.type || "application/octet-stream",
-      upsert: false
-    });
-
-  if(resultado.error) throw resultado.error;
+  await uploadBytes(storageRef(storage, caminho), arquivo, { contentType: tipo });
 
   return {
-    provedor: "supabase",
+    provedor: "firebase",
     nome: arquivo.name,
-    tipo: arquivo.type || "",
+    tipo: tipo,
     tamanho: arquivo.size,
-    caminho: resultado.data.path
+    caminho: caminho
   };
 }
 
-async function obterUrlArquivoConta(caminho){
-  const resultado = await supabaseStorageClient.storage
+// Aceita o objeto anexo (novo) ou só o caminho (chamadas antigas = Supabase).
+async function obterUrlArquivoConta(anexo){
+  const info = typeof anexo === "string" ? { provedor: "supabase", caminho: anexo } : (anexo || {});
+
+  if(info.provedor === "firebase"){
+    // Baixa com as regras do usuário e gera uma URL local (blob:), que
+    // funciona no <img>, no <iframe>, no leitor de PDF e no OCR.
+    const blob = await getBlob(storageRef(storage, info.caminho));
+    return URL.createObjectURL(blob);
+  }
+
+  if(info.url) return info.url;
+
+  const cliente = clienteSupabaseLegado();
+  if(!cliente) throw new Error("Serviço de anexos antigo indisponível.");
+  const resultado = await cliente.storage
     .from("contas")
-    .createSignedUrl(caminho, 600);
+    .createSignedUrl(info.caminho, 600);
 
   if(resultado.error) throw resultado.error;
   return resultado.data.signedUrl;
 }
 
-async function excluirArquivoConta(caminho){
-  const resultado = await supabaseStorageClient.storage
-    .from("contas")
-    .remove([caminho]);
-
-  if(resultado.error) throw resultado.error;
-}
-
 window.uploadArquivoConta = uploadArquivoConta;
 window.obterUrlArquivoConta = obterUrlArquivoConta;
-window.excluirArquivoConta = excluirArquivoConta;
+window.serverTimestamp = serverTimestamp;
 window.auth = auth;
 window.db = db;
 window.setDoc = setDoc;
@@ -5704,6 +5868,13 @@ async function salvarEstadoCompleto(){
 
   const user = auth.currentUser;
   if(!user) return;
+
+  // 🔥 Trava: nunca gravar antes de os dados da conta terem vindo do
+  // servidor — senão arrays vazios da memória apagariam os dados reais.
+  if(!estadoCarregadoDoServidor){
+    console.log("Salvamento ignorado: dados da conta ainda não carregados.");
+    return;
+  }
 
   try{
 
@@ -5861,10 +6032,14 @@ onAuthStateChanged(auth, async (user) => {
     entradasTotal = historicoEntradas.reduce((acc, item) => acc + item.valor, 0);
     saidasTotal = historicoSaidas.reduce((acc, item) => acc + item.valor, 0);
     categorias = dados.categorias || [];
+    // ✅ CORREÇÃO: antes salvava AQUI, com contas/sistema10 ainda não
+    // carregados na memória — gravava contas: [] por cima das contas reais.
+    // Agora só marca e salva depois de carregar tudo (lá embaixo).
+    let categoriasGeradasAgora = false;
     if(categorias.length === 0 && rendaMensalBase && userProfile){
-    gerarCategoriasBase();
-   await salvarEstadoCompleto();
-  }
+      gerarCategoriasBase();
+      categoriasGeradasAgora = true;
+    }
     // 🔥 Se mudou o mês desde o último acesso, zera o gasto do mês nas categorias
     mesReferenciaCategorias = dados.mesReferenciaCategorias || (new Date().getMonth() + 1);
     anoReferenciaCategorias = dados.anoReferenciaCategorias || new Date().getFullYear();
@@ -5879,6 +6054,15 @@ onAuthStateChanged(auth, async (user) => {
       sistema10Ativo = dados.sistema10.ativo || false;
       pendenteEntradas = dados.sistema10.pendenteEntradas || 0;
       pendenteSaidas = dados.sistema10.pendenteSaidas || 0;
+    }
+    // ✅ CORREÇÃO: o checkbox do Sistema 10% agora reflete o que está salvo
+    const checkSistema10 = document.getElementById("toggleSistema10");
+    if(checkSistema10) checkSistema10.checked = sistema10Ativo;
+
+    // Tudo carregado do servidor: a partir daqui pode salvar.
+    estadoCarregadoDoServidor = true;
+    if(categoriasGeradasAgora){
+      await salvarEstadoCompleto();
     }
 
     document.getElementById("login").classList.add("hidden");
@@ -5922,10 +6106,12 @@ async function createAccount(){
 
     const user = userCredential.user;
 
+    // criadoEm pelo relógio do SERVIDOR (o do aparelho pode estar errado,
+    // e é a partir dele que o teste grátis de 24h é contado).
     await setDoc(doc(db, "usuarios", user.uid), {
       nome: name || "Usuário",
       email: email,
-      criadoEm: new Date()
+      criadoEm: serverTimestamp()
     });
 
     alert("Conta criada com sucesso!");
@@ -5954,8 +6140,10 @@ async function createAccount(){
     }
   }
 
-  document.getElementById("login").classList.add("hidden");
-  document.getElementById("setupRenda").classList.remove("hidden");
+  // ✅ CORREÇÃO: antes abria SEMPRE a tela "Defina sua renda" aqui — inclusive
+  // para quem só estava entrando numa conta existente, por cima da Home ou do
+  // paywall (e confirmar ali zerava saldo/reserva). Agora quem decide a tela
+  // é só o onAuthStateChanged, depois de ler o documento da conta.
 }
 
 window.createAccount = createAccount;

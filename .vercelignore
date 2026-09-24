@@ -1,0 +1,11 @@
+# O site publicado é só a raiz estática (index.html, manifest, ícones, páginas).
+# Ferramentas, backend, regras e documentação não vão para o Vercel.
+.github
+docs
+firebase
+migration
+services
+packages
+node_modules
+backups
+relatorios

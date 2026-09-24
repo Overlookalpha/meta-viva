@@ -1,0 +1,388 @@
+rules_version = '2';
+
+// Regras do Firestore — Meta Viva (legado + V2).
+//
+// NÃO PUBLICADAS EM PRODUÇÃO. Ver docs/v2/REGRAS-FIRESTORE.md (impacto) antes
+// de qualquer `firebase deploy --only firestore:rules`.
+//
+// Princípios:
+//  1. Cada usuário só lê/escreve os próprios dados (usuarios/{uid} e filhos).
+//  2. Assinatura, pagamento, Telegram e datas de criação são do BACKEND:
+//     o navegador/app não consegue criar nem alterar esses campos.
+//  3. Nada do usuário pode ser apagado pelo cliente (nem legado nem V2).
+//  4. O documento legado continua funcionando com o site atual sem mudanças.
+//  5. V2: movimentos financeiros são imutáveis (só anular), valores em
+//     centavos inteiros, efeitos validados contra o tipo (razão consistente).
+//
+// O Admin SDK (webhook, bot do Telegram, migração) ignora estas regras.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ================= Funções gerais =================
+
+    function logado() {
+      return request.auth != null;
+    }
+
+    function ehDono(uid) {
+      return logado() && request.auth.uid == uid;
+    }
+
+    function novo() {
+      return request.resource.data;
+    }
+
+    function atual() {
+      return resource.data;
+    }
+
+    function camposAlterados() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function centavos(v) {
+      return v is int && v >= -1000000000000 && v <= 1000000000000;
+    }
+
+    function centavosPositivos(v) {
+      return v is int && v > 0 && v <= 1000000000000;
+    }
+
+    function textoOpcional(v, max) {
+      return v == null || (v is string && v.size() <= max);
+    }
+
+    function dataISO(v) {
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // Mesmo corte do app (esquema.mjs CORTE_COBRANCA_MS): contas criadas antes
+    // de 2026-09-06T21:32:46Z nunca são bloqueadas.
+    function corteCobranca() {
+      return timestamp.value(1788730366000);
+    }
+
+    // ================= Acesso pago (espelho de core/acesso.mjs) =================
+    // Só é exigido para ESCREVER dados V2. Ler os próprios dados é sempre
+    // permitido (inclusive para quem não assina: direito de acesso RGPD/LGPD).
+
+    function temAcesso(uid) {
+      let caminhoAssinatura = /databases/$(database)/documents/assinaturas/$(uid);
+      let legado = get(/databases/$(database)/documents/usuarios/$(uid)).data;
+      return (exists(caminhoAssinatura) && get(caminhoAssinatura).data.ativa == true)
+        || legado.get('assinaturaAtiva', false) == true
+        || !('criadoEm' in legado)
+        || legado.criadoEm < corteCobranca()
+        || request.time < legado.criadoEm + duration.value(24, 'h');
+    }
+
+    // ================= LEGADO: usuarios/{uid} =================
+    // Documento monolítico usado pelo site atual. Compatível com todas as
+    // gravações do index.html atual; bloqueia só o que o cliente não deveria
+    // controlar.
+
+    function camposProtegidosLegado() {
+      // Espelho de core/esquema.mjs CAMPOS_PROTEGIDOS_LEGADO
+      return ['assinaturaAtiva', 'stripeCustomerId', 'criadoEm', 'email',
+              'telegramChatId', 'telegramConectadoEm', 'assinatura', 'premium', 'plano'];
+    }
+
+    function criadoEmValido(d) {
+      // O site atual manda `new Date()` do aparelho; o site corrigido manda
+      // serverTimestamp(). Aceita até 1h de diferença do relógio do servidor
+      // para não quebrar aparelhos com relógio levemente errado — e impede
+      // "voltar no tempo" para escapar do paywall.
+      return d.criadoEm is timestamp
+        && d.criadoEm > request.time - duration.value(1, 'h')
+        && d.criadoEm < request.time + duration.value(1, 'h');
+    }
+
+    function criacaoLegadoValida(uid) {
+      let d = novo();
+      return !d.keys().hasAny(['assinaturaAtiva', 'stripeCustomerId', 'telegramChatId',
+                                'telegramConectadoEm', 'assinatura', 'premium', 'plano'])
+        && 'criadoEm' in d
+        && criadoEmValido(d)
+        && (!('email' in d) || (d.email is string && d.email.size() <= 320));
+    }
+
+    function atualizacaoLegadoValida() {
+      return !camposAlterados().hasAny(camposProtegidosLegado())
+        && (!camposAlterados().hasAny(['telegramLinkCode'])
+            || (novo().telegramLinkCode is string && novo().telegramLinkCode.size() <= 32));
+    }
+
+    match /usuarios/{uid} {
+      allow get: if ehDono(uid);
+      allow list: if false;
+      allow create: if ehDono(uid) && criacaoLegadoValida(uid);
+      allow update: if ehDono(uid) && atualizacaoLegadoValida();
+      allow delete: if false;
+
+      // ================= V2: config/{perfil|aparencia|carteiras} =================
+      match /config/{docId} {
+        allow read: if ehDono(uid);
+        allow create, update: if ehDono(uid) && temAcesso(uid) && configValida(docId);
+        allow delete: if false;
+      }
+
+      // ================= V2: movimentos (razão) =================
+      match /movimentos/{movId} {
+        allow read: if ehDono(uid);
+        allow create: if ehDono(uid) && temAcesso(uid) && movimentoNovoValido();
+        allow update: if ehDono(uid) && temAcesso(uid) && movimentoEdicaoValida();
+        allow delete: if false; // erro de lançamento = anular, nunca apagar
+      }
+
+      // ================= V2: contas a pagar =================
+      match /contas/{contaId} {
+        allow read: if ehDono(uid);
+        allow create: if ehDono(uid) && temAcesso(uid) && contaNovaValida();
+        allow update: if ehDono(uid) && temAcesso(uid) && contaEdicaoValida();
+        allow delete: if false; // usar status 'cancelada'
+      }
+
+      // ================= V2: categorias =================
+      match /categorias/{catId} {
+        allow read: if ehDono(uid);
+        allow create: if ehDono(uid) && temAcesso(uid) && categoriaValida(novo())
+          && novo().origem.tipo in ['app_web', 'app_mobile'];
+        allow update: if ehDono(uid) && temAcesso(uid) && categoriaValida(novo())
+          && !camposAlterados().hasAny(['origem', 'legado', 'sincronizacao', 'criadoEm']);
+        allow delete: if false; // usar arquivada = true
+      }
+
+      // ================= V2: desafios =================
+      match /desafios/{desafioId} {
+        allow read: if ehDono(uid);
+        allow create: if ehDono(uid) && temAcesso(uid) && desafioValido(novo())
+          && novo().origem.tipo in ['app_web', 'app_mobile'];
+        allow update: if ehDono(uid) && temAcesso(uid) && desafioValido(novo())
+          && !camposAlterados().hasAny(['origem', 'legado', 'sincronizacao', 'criadoEm', 'valorTotalCentavos', 'partes']);
+        allow delete: if false; // usar status 'encerrado'
+      }
+
+      // ================= V2: notificações do app (não financeiras) =================
+      match /notificacoes/{notifId} {
+        allow read: if ehDono(uid);
+        allow create: if ehDono(uid)
+          && novo().keys().hasOnly(['tipo', 'mensagem', 'criadoEm', 'lida'])
+          && novo().mensagem is string && novo().mensagem.size() <= 2000
+          && novo().tipo in ['info', 'alerta', 'erro', 'analise', 'sucesso']
+          && novo().criadoEm == request.time
+          && novo().lida == false;
+        allow update: if ehDono(uid) && camposAlterados().hasOnly(['lida']) && novo().lida is bool;
+        allow delete: if ehDono(uid);
+      }
+
+      // Marcas de avisos já enviados pelo bot do Telegram: só o backend grava.
+      match /avisosTelegram/{chave} {
+        allow read: if ehDono(uid);
+        allow write: if false;
+      }
+    }
+
+    // ================= Validações V2 =================
+
+    function origemCliente(d) {
+      return d.origem is map
+        && d.origem.keys().hasOnly(['tipo', 'versaoApp', 'dispositivo'])
+        && d.origem.tipo in ['app_web', 'app_mobile'];
+    }
+
+    function configValida(docId) {
+      let d = novo();
+      return (docId == 'perfil' && perfilValido(d))
+        || (docId == 'aparencia' && aparenciaValida(d))
+        || (docId == 'carteiras' && carteirasValidas(d));
+    }
+
+    function perfilValido(d) {
+      return d.keys().hasOnly(['versaoSchema', 'nome', 'email', 'moeda', 'moedaSimbolo', 'fusoHorario',
+              'fusoHorarioOrigem', 'rendaBaseCentavos', 'perfilFinanceiro', 'metaMensalCentavos',
+              'sistema10', 'criadoEmLegado', 'atualizadoEm', 'origem', 'legado'])
+        && d.versaoSchema == 2
+        && d.moeda is string && d.moeda.size() == 3
+        && d.fusoHorario is string && d.fusoHorario.size() <= 64
+        && centavos(d.rendaBaseCentavos) && d.rendaBaseCentavos >= 0
+        && centavos(d.metaMensalCentavos) && d.metaMensalCentavos >= 0
+        && d.get('perfilFinanceiro', null) in ['Crítico', 'Iniciante', 'Em Evolução', 'Intermediário', 'Estável', null]
+        && textoOpcional(d.get('nome', null), 120)
+        && d.sistema10 is map
+        && d.sistema10.keys().hasOnly(['ativo', 'pendenteEntradasCentavos', 'pendenteSaidasCentavos'])
+        && d.sistema10.ativo is bool
+        && centavos(d.sistema10.pendenteEntradasCentavos)
+        && centavos(d.sistema10.pendenteSaidasCentavos)
+        && d.atualizadoEm == request.time
+        // o que veio da migração não pode ser reescrito pelo cliente
+        && (resource == null
+            || (d.get('origem', null) == resource.data.get('origem', null)
+                && d.get('legado', null) == resource.data.get('legado', null)
+                && d.get('criadoEmLegado', null) == resource.data.get('criadoEmLegado', null)
+                && d.get('email', null) == resource.data.get('email', null)))
+        && (resource != null
+            || (!('legado' in d) && !('criadoEmLegado' in d) && origemCliente(d)));
+    }
+
+    function aparenciaValida(d) {
+      return d.keys().hasOnly(['versaoSchema', 'tema', 'fotoDataUrl', 'fundoDataUrl', 'fotoCaminho',
+              'fundoCaminho', 'atualizadoEm', 'origem'])
+        && d.versaoSchema == 2
+        && textoOpcional(d.get('tema', null), 40)
+        // imagens em base64 são legado; o V2 deve usar Storage (fotoCaminho)
+        && textoOpcional(d.get('fotoDataUrl', null), 400000)
+        && textoOpcional(d.get('fundoDataUrl', null), 400000)
+        && textoOpcional(d.get('fotoCaminho', null), 300)
+        && textoOpcional(d.get('fundoCaminho', null), 300)
+        && d.atualizadoEm == request.time;
+    }
+
+    function carteirasValidas(d) {
+      // Cache não autoritativo: a verdade é a soma dos movimentos.
+      return d.keys().hasOnly(['versaoSchema', 'saldoCentavos', 'reservaCentavos', 'dividaCentavos',
+              'atualizadoEm', 'origem'])
+        && d.versaoSchema == 2
+        && centavos(d.saldoCentavos) && centavos(d.reservaCentavos) && centavos(d.dividaCentavos)
+        && d.atualizadoEm == request.time;
+    }
+
+    // Tabela de efeitos — IGUAL a packages/core/src/razao.mjs (testado).
+    function efeitosValidos(tipo, v, e) {
+      return e is map && (
+           (tipo == 'entrada' && e == {'saldo': v})
+        || (tipo == 'saida' && e == {'saldo': -v})
+        || (tipo == 'conta_paga' && e == {'saldo': -v})
+        || (tipo == 'reserva_deposito' && e == {'saldo': -v, 'reserva': v})
+        || (tipo == 'desafio_parcela' && e == {'saldo': -v, 'reserva': v})
+        || (tipo == 'reserva_saque' && e == {'reserva': -v})
+        || (tipo == 'emprestimo_interno' && e == {'reserva': -v, 'saldo': v, 'divida': v})
+        || (tipo == 'emprestimo_pagamento' && e == {'saldo': -v, 'reserva': v, 'divida': -v})
+        || (tipo == 'ajuste_saldo_credito' && e == {'saldo': v})
+        || (tipo == 'ajuste_saldo_debito' && e == {'saldo': -v})
+      );
+    }
+
+    function movimentoNovoValido() {
+      let d = novo();
+      return d.keys().hasOnly(['versaoSchema', 'tipo', 'valorCentavos', 'moeda', 'efeitos', 'dataLocal',
+              'mesRef', 'ocorridoEm', 'ocorridoEmPrecisao', 'contraparte', 'descricao', 'categoriaId',
+              'subcategoriaId', 'categoriaNome', 'subcategoriaNome', 'contaId', 'desafioId', 'natureza',
+              'anulado', 'criadoEm', 'origem'])
+        && d.keys().hasAll(['versaoSchema', 'tipo', 'valorCentavos', 'moeda', 'efeitos', 'dataLocal',
+              'mesRef', 'ocorridoEm', 'anulado', 'criadoEm', 'origem'])
+        && d.versaoSchema == 2
+        && centavosPositivos(d.valorCentavos)
+        && efeitosValidos(d.tipo, d.valorCentavos, d.efeitos)
+        && d.moeda is string && d.moeda.size() == 3
+        && dataISO(d.dataLocal)
+        && d.mesRef == d.dataLocal[0:7]
+        && d.ocorridoEm is timestamp
+        && d.ocorridoEm < request.time + duration.value(1, 'h')
+        && d.criadoEm == request.time
+        && d.anulado == false
+        && textoOpcional(d.get('contraparte', null), 200)
+        && textoOpcional(d.get('descricao', null), 500)
+        && textoOpcional(d.get('categoriaNome', null), 120)
+        && textoOpcional(d.get('subcategoriaNome', null), 120)
+        && origemCliente(d);
+    }
+
+    function movimentoEdicaoValida() {
+      let d = novo();
+      let anulando = atual().anulado == false && d.anulado == true;
+      return camposAlterados().hasOnly(['descricao', 'contraparte', 'categoriaId', 'subcategoriaId',
+              'categoriaNome', 'subcategoriaNome', 'anulado', 'anuladoEm', 'atualizadoEm'])
+        && d.atualizadoEm == request.time
+        && (d.anulado == atual().anulado || (anulando && d.anuladoEm == request.time))
+        && textoOpcional(d.get('contraparte', null), 200)
+        && textoOpcional(d.get('descricao', null), 500)
+        && textoOpcional(d.get('categoriaNome', null), 120)
+        && textoOpcional(d.get('subcategoriaNome', null), 120);
+    }
+
+    function anexosValidos(lista) {
+      return lista is list && lista.size() <= 5;
+    }
+
+    function contaCamposPermitidos() {
+      return ['versaoSchema', 'nome', 'valorCentavos', 'moeda', 'vencimento', 'status', 'pagaEm',
+              'movimentoPagamentoId', 'tipoPagamento', 'categoriaId', 'subcategoriaId', 'categoriaNome',
+              'subcategoriaNome', 'recorrencia', 'anexos', 'avisosApp', 'criadoEm', 'atualizadoEm',
+              'origem', 'avisosTelegram', 'legado', 'sincronizacao'];
+    }
+
+    function contaBaseValida(d) {
+      return d.keys().hasOnly(contaCamposPermitidos())
+        && d.versaoSchema == 2
+        && d.nome is string && d.nome.size() > 0 && d.nome.size() <= 120
+        && centavosPositivos(d.valorCentavos)
+        && d.moeda is string && d.moeda.size() == 3
+        && dataISO(d.vencimento)
+        && d.status in ['pendente', 'paga', 'cancelada']
+        // contas antigas não tinham tipoPagamento (null na migração)
+        && d.get('tipoPagamento', null) in ['manual', 'debito_automatico', 'upload', null]
+        && anexosValidos(d.get('anexos', []));
+    }
+
+    function contaNovaValida() {
+      let d = novo();
+      return contaBaseValida(d)
+        && d.status == 'pendente'
+        && !d.keys().hasAny(['avisosTelegram', 'legado', 'sincronizacao', 'pagaEm', 'movimentoPagamentoId'])
+        && d.criadoEm == request.time
+        && origemCliente(d);
+    }
+
+    function contaEdicaoValida() {
+      let d = novo();
+      let pagando = atual().status != 'paga' && d.status == 'paga';
+      return contaBaseValida(d)
+        && !camposAlterados().hasAny(['avisosTelegram', 'legado', 'sincronizacao', 'origem', 'criadoEm'])
+        && d.atualizadoEm == request.time
+        && (!pagando || (d.pagaEm == request.time && d.movimentoPagamentoId is string));
+    }
+
+    function categoriaValida(d) {
+      return d.keys().hasOnly(['versaoSchema', 'nome', 'ordem', 'limiteCentavos', 'subcategorias', 'arquivada',
+              'criadoEm', 'atualizadoEm', 'origem', 'legado', 'sincronizacao'])
+        && d.versaoSchema == 2
+        && d.nome is string && d.nome.size() > 0 && d.nome.size() <= 60
+        && d.ordem is int
+        && centavos(d.limiteCentavos) && d.limiteCentavos >= 0
+        && d.subcategorias is list && d.subcategorias.size() <= 50
+        && d.arquivada is bool;
+    }
+
+    function desafioValido(d) {
+      return d.keys().hasOnly(['versaoSchema', 'nome', 'emoji', 'valorTotalCentavos', 'valorParcelaCentavos',
+              'partes', 'parcelasPagas', 'status', 'criadoEm', 'atualizadoEm', 'origem', 'legado', 'sincronizacao'])
+        && d.versaoSchema == 2
+        && d.nome is string && d.nome.size() > 0 && d.nome.size() <= 80
+        && textoOpcional(d.get('emoji', null), 16)
+        && centavosPositivos(d.valorTotalCentavos)
+        && centavosPositivos(d.valorParcelaCentavos)
+        && d.partes is int && d.partes > 0 && d.partes <= 600
+        && d.parcelasPagas is int && d.parcelasPagas >= 0 && d.parcelasPagas <= d.partes
+        && d.status in ['ativo', 'concluido', 'encerrado'];
+    }
+
+    // ================= Backend (somente Admin SDK escreve) =================
+
+    // Estado da assinatura — o dono lê, ninguém do lado do cliente escreve.
+    match /assinaturas/{uid} {
+      allow read: if ehDono(uid);
+      allow write: if false;
+    }
+
+    // Estado da migração V2 de cada usuário — o app lê para saber se já pode
+    // usar o V2; só a ferramenta de migração escreve.
+    match /migracaoV2/{uid} {
+      allow read: if ehDono(uid);
+      allow write: if false;
+    }
+
+    // stripeClientes, stripeEventos, migracaoV2Execucoes, sistema e qualquer
+    // outra coleção: negado por padrão (nenhuma regra = sem acesso).
+  }
+}

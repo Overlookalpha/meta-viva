@@ -1,0 +1,22 @@
+{
+  "name": "@metaviva/migration",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Backup, inventário, migração COPY-ONLY legado->V2 e validação do Meta Viva. Padrão: simular (somente leitura).",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.unit.test.mjs\"",
+    "backup:exportar": "node src/cli-backup.mjs exportar",
+    "backup:verificar": "node src/cli-backup.mjs verificar",
+    "inventario": "node src/cli-inventario.mjs",
+    "migrar": "node src/cli-migrar.mjs",
+    "validar": "node src/cli-validar.mjs"
+  },
+  "dependencies": {
+    "@metaviva/core": "file:../packages/core",
+    "firebase-admin": "^13.4.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

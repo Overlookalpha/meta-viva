@@ -1,0 +1,13 @@
+{
+  "name": "mv-webhook",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Backend de assinatura do Meta Viva (Netlify Functions): webhook do Stripe, checkout e portal. Sem dependências de runtime.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.unit.test.mjs\""
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
