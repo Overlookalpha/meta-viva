@@ -67,14 +67,34 @@ service cloud.firestore {
     // Só é exigido para ESCREVER dados V2. Ler os próprios dados é sempre
     // permitido (inclusive para quem não assina: direito de acesso RGPD/LGPD).
 
+    // Billing (Mercado Pago e futuros provedores): o backend grava
+    // assinaturas/{uid}.acessoComCarenciaAte (fim do período pago + 3 dias).
+    // Como é uma DATA, o acesso expira sozinho. `ativa == true` (webhook V2 da
+    // Stripe, modo teste) só vale em documento SEM acessoComCarenciaAte.
+    // usuarios/{uid}.assinaturaAtiva continua lido (compatibilidade), mas nenhum
+    // backend novo grava esse campo e o cliente não consegue alterá-lo.
+    function assinaturaLibera(a) {
+      return ('acessoComCarenciaAte' in a && a.acessoComCarenciaAte is timestamp && request.time < a.acessoComCarenciaAte)
+        || (!('acessoComCarenciaAte' in a) && a.get('ativa', false) == true);
+    }
+
+    // Transição (docs/v2/BILLING.md §8): contas anteriores ao corte e o fallback
+    // assinaturaAtiva (Stripe de TESTE) têm cortesia até D = lançamento (L) + 30 dias.
+    // PENDENTE: L ainda não definido. Na ativação, trocar a linha do return por
+    //   return request.time >= timestamp.value(<L em ms>) + duration.value(30, 'd');
+    // junto com LANCAMENTO_BILLING_MS (packages/core) e LANCAMENTO_BILLING_ISO (index.html).
+    // packages/core/test/situacao.test.mjs confere que os três batem.
+    function transicaoEncerrada() {
+      return false; // LANCAMENTO_BILLING: pendente
+    }
+
     function temAcesso(uid) {
       let caminhoAssinatura = /databases/$(database)/documents/assinaturas/$(uid);
       let legado = get(/databases/$(database)/documents/usuarios/$(uid)).data;
-      return (exists(caminhoAssinatura) && get(caminhoAssinatura).data.ativa == true)
-        || legado.get('assinaturaAtiva', false) == true
-        || !('criadoEm' in legado)
-        || legado.criadoEm < corteCobranca()
-        || request.time < legado.criadoEm + duration.value(24, 'h');
+      return (exists(caminhoAssinatura) && assinaturaLibera(get(caminhoAssinatura).data))
+        || (legado.get('assinaturaAtiva', false) == true && !transicaoEncerrada())
+        || ((!('criadoEm' in legado) || legado.criadoEm < corteCobranca()) && !transicaoEncerrada())
+        || ('criadoEm' in legado && request.time < legado.criadoEm + duration.value(24, 'h'));
     }
 
     // ================= LEGADO: usuarios/{uid} =================
@@ -382,7 +402,9 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // stripeClientes, stripeEventos, migracaoV2Execucoes, sistema e qualquer
-    // outra coleção: negado por padrão (nenhuma regra = sem acesso).
+    // stripeClientes, stripeEventos, billingAssinaturas, billingPagamentos,
+    // billingCheckouts, billingEventos, migracaoV2Execucoes, sistema e qualquer
+    // outra coleção: negado por padrão (nenhuma regra = sem acesso). O site
+    // obtém dados de cobrança (QR Code, estado) só pela API de billing.
   }
 }

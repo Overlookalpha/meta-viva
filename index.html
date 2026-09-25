@@ -511,21 +511,46 @@ independente de rolagem ou de qual tela do app esta aberta. -->
 <!-- PAYWALL: aparece quando o teste gratis de 24h acaba e a conta nao tem assinatura ativa -->
 <div id="paywall" class="hidden" style="text-align:center;">
 
-  <h2>Seu teste grátis de 24 horas terminou</h2>
+  <!-- Título e texto trocados por aplicarTextoPaywall() conforme a situação -->
+  <h2 id="paywallTitulo">Seu teste grátis de 24 horas terminou</h2>
 
-  <p style="opacity:0.85; font-size:15px; margin-top:12px; line-height:1.5;">
+  <p id="paywallTexto" style="opacity:0.85; font-size:15px; margin-top:12px; line-height:1.5;">
     Espero que o Meta Viva já esteja te ajudando a organizar sua vida financeira 💚<br>
     Pra continuar usando (incluindo a mentora Evelyn, temas extras e alertas no Telegram),
     é só assinar o plano mensal.
   </p>
 
-  <button class="primary" style="margin-top:24px;" onclick="iniciarAssinatura()">
+  <!-- Stripe (Payment Link, modo teste): usado enquanto BILLING_API_URL estiver vazio -->
+  <button id="paywallBotaoStripe" class="primary" style="margin-top:24px;" onclick="iniciarAssinatura()">
     Assinar agora
   </button>
+
+  <!-- Mercado Pago: só aparece quando BILLING_API_URL estiver configurado -->
+  <div id="paywallMercadoPago" class="hidden" style="margin-top:24px;">
+    <p style="font-size:15px; margin:0 0 12px;"><strong>R$ 19,90 por mês</strong></p>
+    <button id="paywallBotaoCartao" class="primary" onclick="assinarComCartao()">Assinar com cartão (renova sozinho)</button>
+    <button id="paywallBotaoPix" class="primary" style="margin-top:10px;" onclick="pagarComPix()">Pagar 1 mês com Pix</button>
+    <button id="paywallJaAssinei" style="margin-top:10px;" onclick="jaAssineiComCartao()">Já assinei com cartão — verificar</button>
+    <p id="paywallMpErro" style="color:#e57373; font-size:13px; margin-top:10px;"></p>
+  </div>
+
+  <!-- Cobrança Pix (QR Code / copia e cola), preenchida pela API de billing -->
+  <div id="painelPix" class="hidden" style="margin-top:20px;">
+    <p style="font-size:14px; margin:0 0 10px;">Pague <strong>R$ 19,90</strong> pelo app do seu banco:</p>
+    <img id="pixQrCode" alt="QR Code Pix" style="width:220px; height:220px; background:#fff; border-radius:10px; display:none; margin:0 auto;">
+    <textarea id="pixCopiaECola" readonly rows="3" style="width:100%; margin-top:10px; font-size:12px; word-break:break-all;"></textarea>
+    <button class="primary" style="margin-top:8px;" onclick="copiarCodigoPix()">Copiar código Pix</button>
+    <p id="pixExpira" style="opacity:0.7; font-size:12.5px; margin-top:8px;"></p>
+    <a id="pixTicket" href="#" target="_blank" rel="noopener noreferrer" style="display:none; font-size:13px; color:inherit;">Abrir no Mercado Pago</a>
+    <button style="margin-top:12px;" onclick="verificarPagamentoPix()">Já paguei</button>
+    <p id="pixStatus" style="font-size:13px; margin-top:8px;"></p>
+  </div>
 
   <p style="opacity:0.6; font-size:12.5px; margin-top:16px;">
     Já assinou e ainda está vendo esta tela? <a href="#" onclick="location.reload(); return false;" style="color:inherit;">Atualize a página</a>.
   </p>
+
+  <button id="paywallVoltar" class="hidden" onclick="voltarDoPaywall()" style="margin-top:20px;">← Voltar</button>
 
   <button onclick="logout()" style="margin-top:26px; background:none; border:none; color:inherit; opacity:0.6; text-decoration:underline; cursor:pointer; font-size:13px;">
     Sair da conta
@@ -1338,6 +1363,16 @@ onclick="abrirAba('configuracoes')">
   <input type="checkbox" id="toggleSistema10" onchange="toggleSistema10()">
   Ativar separação automática de 10% (Entradas + Saídas)
 </label>
+
+<hr style="margin:30px 0; opacity:0.2;">
+
+<!-- CONFIGURAÇÕES → ASSINATURA (preenchido por renderizarPainelAssinatura) -->
+<h3 id="tituloPainelAssinatura">💳 Assinatura</h3>
+<div id="painelAssinatura" style="text-align:left; font-size:14px; line-height:1.7; margin-top:10px;">
+  <p style="opacity:0.7;">Carregando...</p>
+</div>
+<div id="painelAssinaturaAcoes" style="margin-top:12px;"></div>
+<p id="painelAssinaturaMsg" style="font-size:13px; margin-top:8px;"></p>
 
 </div>
 
@@ -5920,6 +5955,92 @@ async function salvarEstadoCompleto(){
 }
 
 window.salvarEstadoCompleto = salvarEstadoCompleto;
+
+// 🔥 Direito de acesso pago (assinaturas/{uid}), gravado SÓ pelo backend.
+// Com as regras atuais de produção esta leitura é negada (a coleção ainda não
+// é liberada para leitura) — nesse caso segue como hoje, pelo legado.
+async function lerDireitoPago(uid) {
+  try {
+    const snap = await getDoc(doc(db, "assinaturas", uid));
+    return snap.exists() ? snap.data() : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Lançamento oficial do billing (data L, "AAAA-MM-DDTHH:MM:SSZ"). null = AINDA
+// NÃO DEFINIDO. Definir só na ativação, junto com LANCAMENTO_BILLING_MS
+// (packages/core/src/esquema.mjs) e transicaoEncerrada() (firestore.rules).
+const LANCAMENTO_BILLING_ISO = null;
+function fimTransicaoWeb() {
+  if (!LANCAMENTO_BILLING_ISO) return null;
+  return Date.parse(LANCAMENTO_BILLING_ISO) + 30 * 86400000; // D = L + 30 dias de cortesia
+}
+
+// <situacao-assinatura>
+// Cópia de packages/core/src/situacao.mjs + acesso.mjs (o site não importa o
+// core). packages/core/test/situacao.test.mjs compara as duas implementações.
+function situacaoAssinaturaWeb(direito, legado, agoraMs, fimTransicaoMs) {
+  var DIA = 86400000, CORTE = 1788730366000, HORAS_TESTE = 24;
+  function ms(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v.toMillis === "function") return v.toMillis();
+    if (v instanceof Date) return isNaN(v.getTime()) ? null : v.getTime();
+    if (typeof v === "number") return isFinite(v) ? v : null;
+    if (typeof v === "string") { var p = Date.parse(v); return isNaN(p) ? null : p; }
+    if (typeof v.seconds === "number") return v.seconds * 1000 + Math.floor((v.nanoseconds || 0) / 1e6);
+    return null;
+  }
+  var d = direito || {};
+  var ate = ms(d.acessoAte), carencia = ms(d.acessoComCarenciaAte);
+  var aberta = fimTransicaoMs === null || agoraMs < fimTransicaoMs;
+  var legadoAtivo = !!(legado && legado.assinaturaAtiva === true);
+  var criado = ms(legado && legado.criadoEm);
+  var antiga = criado === null || criado < CORTE;
+  var fimTeste = criado === null ? null : criado + HORAS_TESTE * 3600000;
+  var motivo;
+  if (carencia !== null && agoraMs < carencia) motivo = (ate !== null && agoraMs >= ate) ? "assinatura_carencia" : "assinatura";
+  else if (direito && !("acessoComCarenciaAte" in direito) && direito.ativa === true) motivo = "assinatura_stripe";
+  else if (legadoAtivo && aberta) motivo = "assinatura_legado";
+  else if (antiga && aberta) motivo = "conta_anterior_cobranca";
+  else if (fimTeste !== null && agoraMs < fimTeste) motivo = "periodo_teste";
+  else motivo = ate !== null ? "assinatura_expirada" : (legadoAtivo || antiga) ? "cortesia_encerrada" : "sem_assinatura";
+
+  var pixAte = ms(d.pixPendenteAte);
+  var pixPendente = pixAte !== null && agoraMs < pixAte;
+  var renovando = d.renovacaoAutomatica === true;
+  var cartao = d.metodoAtual === "cartao_recorrente";
+  function r(bloqueado, codigo, ateMs) {
+    return { bloqueado: bloqueado, codigo: codigo, ateMs: ateMs === undefined ? null : ateMs, metodo: d.metodoAtual || null,
+      renovacaoAutomatica: renovando, pixPendenteAteMs: pixPendente ? pixAte : null, proximaCobrancaMs: renovando ? ms(d.proximaCobrancaEm) : null };
+  }
+  var bloqueado = ["assinatura_expirada", "cortesia_encerrada", "sem_assinatura"].indexOf(motivo) !== -1;
+  if (bloqueado) {
+    if (pixPendente) return r(true, "pix_pendente", pixAte);
+    if (ate !== null) {
+      if (cartao && renovando) return r(true, "renovacao_cartao_falhou", ate);
+      if (cartao) return r(true, "cancelada_encerrada", ate);
+      return r(true, "assinatura_vencida", ate);
+    }
+    if (motivo === "cortesia_encerrada") return r(true, "cortesia_encerrada", fimTransicaoMs);
+    return r(true, "teste_encerrado", fimTeste);
+  }
+  if (motivo === "assinatura_carencia") return r(false, cartao && renovando ? "cartao_em_atraso" : "renovacao_necessaria", ate);
+  if (motivo === "assinatura") {
+    if (d.estado === "cancelada_no_fim" || d.estado === "pausada") return r(false, "cancelada_ate", ate);
+    if (!renovando && ate !== null && ate - agoraMs <= 3 * DIA) return r(false, "renovacao_necessaria", ate);
+    return r(false, "ativa", ate);
+  }
+  if (motivo === "assinatura_stripe") return r(false, "ativa", null);
+  if (motivo === "assinatura_legado") return r(false, fimTransicaoMs === null ? "legado" : "cortesia_ate", fimTransicaoMs);
+  if (motivo === "conta_anterior_cobranca") return r(false, fimTransicaoMs === null ? "conta_antiga" : "cortesia_ate", fimTransicaoMs);
+  return r(false, "teste_ativo", fimTeste);
+}
+// </situacao-assinatura>
+window.lerDireitoPago = lerDireitoPago;
+window.situacaoAssinaturaWeb = situacaoAssinaturaWeb;
+window.fimTransicaoWeb = fimTransicaoWeb;
+
 onAuthStateChanged(auth, async (user) => {
 
   if (user) {
@@ -5958,37 +6079,45 @@ onAuthStateChanged(auth, async (user) => {
       return;
     }
 
-    // 🔥 Teste gratis de 24h - so vale pra quem criou conta A PARTIR desse
-    // corte (contas antigas, de antes da cobranca existir, nunca sao
-    // bloqueadas por aqui, pra ninguem que ja usa o Meta Viva ser
-    // prejudicado). Ajuste essa data pro dia real em que a assinatura
-    // entrar no ar, se nao for hoje.
-    const CORTE_INICIO_COBRANCA = new Date("2026-09-06T21:32:46Z");
+    // 🔥 Acesso pago. Fonte da verdade: assinaturas/{uid} (só o backend grava;
+    // o navegador só lê). usuarios/{uid}.assinaturaAtiva continua sendo LIDO
+    // como compatibilidade com o webhook atual da Stripe (modo teste) — este
+    // código nunca grava esse campo. Contas antigas (antes de 06/09/2026) e o
+    // fallback da Stripe de teste têm cortesia até a data D (lançamento + 30
+    // dias; ainda não definida). Mesma regra de packages/core (situacao.mjs).
+    let direitoPago = await lerDireitoPago(user.uid);
+    let situacao = situacaoAssinaturaWeb(direitoPago, dados, Date.now(), fimTransicaoWeb());
 
-    const criadoEmBruto = dados.criadoEm;
-    const dataCriacao = criadoEmBruto && criadoEmBruto.toDate ? criadoEmBruto.toDate() : new Date(criadoEmBruto || Date.now());
-    const horasDesdeCriacao = (Date.now() - dataCriacao.getTime()) / (1000 * 60 * 60);
-    let assinaturaAtiva = dados.assinaturaAtiva === true;
-    const contaAnterioresAoCorte = dataCriacao.getTime() < CORTE_INICIO_COBRANCA.getTime();
-
-    // 🔥 Quem acabou de voltar do pagamento no Stripe: o webhook pode levar
-    // alguns segundos pra gravar assinaturaAtiva no Firestore, entao da uma
-    // segunda checada antes de mostrar o paywall de novo (evita susto de
-    // "paguei e continua bloqueado").
-    const voltouDoPagamento = new URLSearchParams(window.location.search).get("assinatura") === "sucesso";
-    if (!contaAnterioresAoCorte && !assinaturaAtiva && voltouDoPagamento) {
-      await new Promise(function(resolve){ setTimeout(resolve, 4000); });
-      const snapAtualizado = await getDoc(userRef);
-      if (snapAtualizado.exists() && snapAtualizado.data().assinaturaAtiva === true) {
-        assinaturaAtiva = true;
-        dados.assinaturaAtiva = true;
+    // 🔥 Quem acabou de voltar do pagamento: o webhook pode levar alguns
+    // segundos pra atualizar o acesso, entao checa de novo antes de mostrar o
+    // paywall (evita susto de "paguei e continua bloqueado").
+    // "sucesso" = Stripe (Payment Link); "retorno" = Mercado Pago (cartão).
+    const retornoPagamento = new URLSearchParams(window.location.search).get("assinatura");
+    const voltouDoPagamento = retornoPagamento === "sucesso" || retornoPagamento === "retorno";
+    // Cartão: ao voltar do checkout, o backend consulta o Mercado Pago (o retorno do navegador não é prova).
+    if (situacao.bloqueado && retornoPagamento === "retorno" && window.verificarCartaoNoBackend) {
+      try { await window.verificarCartaoNoBackend(); } catch (e) {}
+      direitoPago = await lerDireitoPago(user.uid);
+      situacao = situacaoAssinaturaWeb(direitoPago, dados, Date.now(), fimTransicaoWeb());
+    }
+    if (situacao.bloqueado && voltouDoPagamento) {
+      for (let tentativa = 0; tentativa < 4 && situacao.bloqueado; tentativa++) {
+        await new Promise(function(resolve){ setTimeout(resolve, 3000); });
+        direitoPago = await lerDireitoPago(user.uid);
+        const snapAtualizado = await getDoc(userRef);
+        situacao = situacaoAssinaturaWeb(direitoPago, snapAtualizado.exists() ? snapAtualizado.data() : dados, Date.now(), fimTransicaoWeb());
       }
     }
+    window.situacaoAssinaturaAtual = situacao;
+    window.direitoPagoAtual = direitoPago;
+    if (window.renderizarPainelAssinatura) window.renderizarPainelAssinatura(situacao, direitoPago);
+    if (window.mostrarAvisoAssinatura) window.mostrarAvisoAssinatura(situacao);
 
-    if (!contaAnterioresAoCorte && !assinaturaAtiva && horasDesdeCriacao >= 24) {
+    if (situacao.bloqueado) {
       document.getElementById("login").classList.add("hidden");
       document.getElementById("setupRenda").classList.add("hidden");
       document.getElementById("home").classList.add("hidden");
+      if (window.aplicarTextoPaywall) window.aplicarTextoPaywall(situacao);
       document.getElementById("paywall").classList.remove("hidden");
       if (voltouDoPagamento) {
         alert("Recebemos seu pagamento e ja estamos ativando sua assinatura. Se a tela nao liberar em alguns segundos, atualize a pagina.");
@@ -6596,6 +6725,330 @@ async function iniciarAssinatura(){
   window.location.href = url.toString();
 }
 window.iniciarAssinatura = iniciarAssinatura;
+
+// ================= Billing Mercado Pago (cartão recorrente + Pix) =================
+// Desligado enquanto BILLING_API_URL estiver vazio: aí nada muda no site e
+// o botão continua levando ao Payment Link do Stripe acima.
+// O navegador NUNCA define preço, plano ou usuário: só envia o ID token do
+// Firebase; o backend (services/billing) decide tudo e fala com o Mercado Pago.
+// Nenhuma credencial aqui — só o endereço público do backend.
+var BILLING_API_URL = "";
+var pixAtual = null;
+
+// https:// em produção; http://localhost só para o teste local (firebase/visual).
+function billingAtivo(){ return typeof BILLING_API_URL === "string" && (/^https:\/\/[^/]+$/.test(BILLING_API_URL) || /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(BILLING_API_URL)); }
+// Destino do checkout: só Mercado Pago (ou o checkout SIMULADO do próprio backend de teste local).
+function urlCheckoutPermitida(url){
+  if (typeof url !== "string") return false;
+  if (/^https:\/\/([a-z0-9-]+\.)*mercadopago\.com(\.br)?\//.test(url)) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(BILLING_API_URL) && url.indexOf(BILLING_API_URL + "/__teste/") === 0;
+}
+
+(function prepararPaywallBilling(){
+  if (!billingAtivo()) return;
+  var stripe = document.getElementById("paywallBotaoStripe");
+  var mp = document.getElementById("paywallMercadoPago");
+  if (stripe) stripe.classList.add("hidden");
+  if (mp) mp.classList.remove("hidden");
+})();
+
+async function chamarBilling(rota, corpo){
+  var user = window.auth && window.auth.currentUser;
+  if (!user) throw new Error("nao_autenticado");
+  var token = await user.getIdToken();
+  var resp = await fetch(BILLING_API_URL + rota, {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify(corpo || {})
+  });
+  var dados = {};
+  try { dados = await resp.json(); } catch (e) {}
+  if (!resp.ok) { var erro = new Error(dados.erro || ("http_" + resp.status)); erro.codigo = dados.erro; throw erro; }
+  return dados;
+}
+
+var MENSAGENS_BILLING = {
+  assinatura_cartao_ja_ativa: "Você já tem uma assinatura no cartão ativa.",
+  limite_de_cobrancas: "Muitas cobranças Pix geradas hoje. Tente de novo amanhã ou use a última gerada.",
+  conta_sem_email: "Sua conta precisa de um e-mail para pagar.",
+  aguarde_alguns_segundos: "Aguarde alguns segundos e tente de novo.",
+  falha_no_provedor: "O Mercado Pago não respondeu. Tente de novo em instantes.",
+  indisponivel: "Pagamentos temporariamente indisponíveis."
+};
+function mensagemBilling(e){ return MENSAGENS_BILLING[e && e.codigo] || "Não foi possível continuar agora. Tente de novo."; }
+
+async function assinarComCartao(){
+  var erroEl = document.getElementById("paywallMpErro");
+  if (erroEl) erroEl.textContent = "";
+  try {
+    var r = await chamarBilling("/billing/cartao/iniciar");
+    if (urlCheckoutPermitida(r.url)) window.location.href = r.url;
+    else throw new Error("url_invalida");
+  } catch (e) {
+    if (erroEl) erroEl.textContent = mensagemBilling(e);
+  }
+}
+
+async function pagarComPix(){
+  var erroEl = document.getElementById("paywallMpErro");
+  if (erroEl) erroEl.textContent = "";
+  try {
+    pixAtual = await chamarBilling("/billing/pix/criar");
+    mostrarPix(pixAtual);
+  } catch (e) {
+    if (erroEl) erroEl.textContent = mensagemBilling(e);
+  }
+}
+
+function mostrarPix(p){
+  var painel = document.getElementById("painelPix");
+  var paywall = document.getElementById("paywall");
+  if (paywall && paywall.classList.contains("hidden")) {
+    // renovação a partir do aviso: mostra o paywall só com o painel do Pix
+    ["login", "setupRenda", "home"].forEach(function(id){ var el = document.getElementById(id); if (el) el.classList.add("hidden"); });
+    paywall.classList.remove("hidden");
+  }
+  var img = document.getElementById("pixQrCode");
+  if (p.qrCodeBase64 && /^[A-Za-z0-9+/=]+$/.test(p.qrCodeBase64)) { img.src = "data:image/png;base64," + p.qrCodeBase64; img.style.display = "block"; }
+  else { img.removeAttribute("src"); img.style.display = "none"; }
+  document.getElementById("pixCopiaECola").value = p.qrCode || "";
+  var exp = document.getElementById("pixExpira");
+  exp.textContent = p.expiraEm ? "Válido até " + new Date(p.expiraEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) + "." : "";
+  var ticket = document.getElementById("pixTicket");
+  if (p.ticketUrl && /^https:\/\/([a-z0-9-]+\.)*mercadopago\.com(\.br)?\//.test(p.ticketUrl)) { ticket.href = p.ticketUrl; ticket.style.display = "inline"; }
+  else ticket.style.display = "none";
+  document.getElementById("pixStatus").textContent = "";
+  painel.classList.remove("hidden");
+  var avisoTopo = document.getElementById("avisoAssinatura");
+  if (avisoTopo) avisoTopo.classList.add("hidden");
+}
+
+async function copiarCodigoPix(){
+  var campo = document.getElementById("pixCopiaECola");
+  try { await navigator.clipboard.writeText(campo.value); }
+  catch (e) { campo.select(); document.execCommand("copy"); }
+  document.getElementById("pixStatus").textContent = "Código copiado. Cole no app do seu banco.";
+}
+
+async function verificarPagamentoPix(){
+  var status = document.getElementById("pixStatus");
+  if (!pixAtual) return;
+  status.textContent = "Verificando...";
+  try {
+    var r = await chamarBilling("/billing/pix/verificar", { pagamentoId: pixAtual.pagamentoId });
+    if (r.pagamento === "aprovado") {
+      status.textContent = "Pagamento confirmado! Liberando seu acesso...";
+      setTimeout(function(){ location.href = location.pathname; }, 1500);
+    } else if (r.pagamento === "expirado" || r.pagamento === "cancelado") {
+      status.textContent = "Este Pix expirou. Gere um novo.";
+    } else {
+      status.textContent = "Ainda não recebemos a confirmação do banco. Pode levar alguns instantes.";
+    }
+  } catch (e) {
+    status.textContent = mensagemBilling(e);
+  }
+}
+
+// ================= Textos por situação (paywall, avisos, Configurações) =================
+function dataBR(ms, comHora){
+  if (ms === null || ms === undefined) return "—";
+  var op = { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric" };
+  if (comHora) { op.hour = "2-digit"; op.minute = "2-digit"; }
+  return new Date(ms).toLocaleString("pt-BR", op);
+}
+var CARENCIA_MS = 3 * 86400000;
+var TEXTO_ORIGINAL_PAYWALL = "Espero que o Meta Viva já esteja te ajudando a organizar sua vida financeira 💚<br>Pra continuar usando (incluindo a mentora Evelyn, temas extras e alertas no Telegram), é só assinar o plano mensal.";
+
+function textosPaywall(s){
+  var dados = " Seus dados continuam salvos.";
+  switch (s.codigo) {
+    case "assinatura_vencida": return { titulo: "Sua assinatura venceu", texto: "Seu acesso Premium terminou em " + dataBR(s.ateMs) + ". Renove para continuar usando o Meta Viva." + dados };
+    case "renovacao_cartao_falhou": return { titulo: "Não conseguimos renovar sua assinatura", texto: "A cobrança no cartão não foi aprovada e o acesso terminou em " + dataBR(s.ateMs) + ". Confira o cartão no Mercado Pago ou pague este mês com Pix." + dados };
+    case "cancelada_encerrada": return { titulo: "Sua assinatura terminou", texto: "Você cancelou a renovação e o período pago terminou em " + dataBR(s.ateMs) + ". Assine de novo quando quiser." + dados };
+    case "pix_pendente": return { titulo: "Seu pagamento Pix está pendente", texto: "Ainda não recebemos a confirmação do Pix. Se já pagou, toque em “Já paguei”. O código vale até " + dataBR(s.pixPendenteAteMs, true) + "." };
+    case "cortesia_encerrada": return { titulo: "O período de cortesia terminou", texto: "Sua conta teve acesso gratuito de transição até " + dataBR(s.ateMs) + ". Para continuar, escolha cartão ou Pix." + dados };
+    case "renovacao_manual": return { titulo: "Renovar com Pix", texto: "Pague R$ 19,90 e ganhe mais 1 mês de acesso, somado ao período que você já tem." };
+    default: return { titulo: "Seu teste grátis de 24 horas terminou", html: TEXTO_ORIGINAL_PAYWALL };
+  }
+}
+
+function aplicarTextoPaywall(s){
+  var t = textosPaywall(s);
+  document.getElementById("paywallTitulo").textContent = t.titulo;
+  var p = document.getElementById("paywallTexto");
+  if (t.html) p.innerHTML = t.html; else p.textContent = t.texto;
+  var botaoPix = document.getElementById("paywallBotaoPix");
+  if (botaoPix) botaoPix.textContent = s.codigo === "pix_pendente" ? "Ver meu Pix pendente" : "Pagar 1 mês com Pix";
+  var botaoCartao = document.getElementById("paywallBotaoCartao");
+  // renovacao_cartao_falhou: a assinatura no cartão continua ativa no Mercado Pago (atualizar o cartão lá) — aqui, só Pix
+  if (botaoCartao) botaoCartao.classList.toggle("hidden", s.codigo === "renovacao_manual" || s.codigo === "renovacao_cartao_falhou");
+  var voltar = document.getElementById("paywallVoltar");
+  if (voltar) voltar.classList.toggle("hidden", s.bloqueado !== false);
+}
+
+function textoAviso(s){
+  switch (s.codigo) {
+    case "renovacao_necessaria":
+      return Date.now() < s.ateMs
+        ? "Seu acesso vai até " + dataBR(s.ateMs) + ". Renove com Pix para não perder o acesso."
+        : "Seu acesso venceu em " + dataBR(s.ateMs) + ". Você tem até " + dataBR(s.ateMs + CARENCIA_MS) + " para renovar com Pix.";
+    case "cartao_em_atraso": return "Não conseguimos cobrar seu cartão. O Mercado Pago vai tentar de novo; seu acesso continua até " + dataBR(s.ateMs + CARENCIA_MS) + ".";
+    case "cancelada_ate": return "Sua assinatura foi cancelada. Você continua com acesso até " + dataBR(s.ateMs) + ".";
+    case "cortesia_ate": return "Sua conta tem acesso de cortesia até " + dataBR(s.ateMs) + ". Depois disso, será preciso assinar.";
+    default: return null;
+  }
+}
+
+// Aviso no topo da tela inicial (acesso liberado, mas algo pede atenção).
+function mostrarAvisoAssinatura(s){
+  var antigo = document.getElementById("avisoAssinatura");
+  if (antigo) antigo.remove();
+  var texto = s ? textoAviso(s) : null;
+  var home = document.getElementById("home");
+  if (!texto || !home) return;
+  if (!document.getElementById("estiloAvisoAssinatura")) {
+    // o aviso fica antes do #home e só aparece junto com ele
+    var estilo = document.createElement("style");
+    estilo.id = "estiloAvisoAssinatura";
+    estilo.textContent = "body:has(#home.hidden) #avisoAssinatura { display: none; }";
+    document.head.appendChild(estilo);
+  }
+  var aviso = document.createElement("div");
+  aviso.id = "avisoAssinatura";
+  aviso.setAttribute("data-codigo", s.codigo);
+  aviso.style.cssText = "margin:0 0 12px; padding:12px; border-radius:10px; background:rgba(255,193,7,0.15); font-size:14px; text-align:left;";
+  var span = document.createElement("span");
+  span.textContent = texto + " ";
+  aviso.appendChild(span);
+  if (billingAtivo() && (s.codigo === "renovacao_necessaria" || s.codigo === "cortesia_ate")) {
+    var botao = document.createElement("button");
+    botao.textContent = s.codigo === "cortesia_ate" ? "Ver opções" : "Renovar com Pix (R$ 19,90)";
+    botao.onclick = s.codigo === "cortesia_ate" ? function(){ abrirAba("configuracoes"); } : renovarComPix;
+    aviso.appendChild(botao);
+  }
+  home.parentNode.insertBefore(aviso, home); // fora do #home: não cobre o cabeçalho (posicionado dentro dele)
+}
+
+var ROTULOS_STATUS = {
+  ativa: "Ativa", renovacao_necessaria: "Renovação necessária", cartao_em_atraso: "Pagamento em atraso (nova tentativa em andamento)",
+  cancelada_ate: "Cancelada — acesso até o fim do período pago", teste_ativo: "Teste grátis", cortesia_ate: "Cortesia de transição",
+  conta_antiga: "Conta anterior à assinatura (sem cobrança por enquanto)", legado: "Assinatura antiga (período de testes)",
+  teste_encerrado: "Teste grátis encerrado", assinatura_vencida: "Vencida", renovacao_cartao_falhou: "Renovação no cartão não aprovada",
+  cancelada_encerrada: "Cancelada e encerrada", pix_pendente: "Pagamento Pix pendente", cortesia_encerrada: "Cortesia encerrada"
+};
+
+function linhaPainel(rotulo, valor){
+  var linha = document.createElement("div");
+  var b = document.createElement("strong");
+  b.textContent = rotulo + ": ";
+  linha.appendChild(b);
+  linha.appendChild(document.createTextNode(valor));
+  return linha;
+}
+
+// Configurações → Assinatura
+function renderizarPainelAssinatura(s, direito){
+  var painel = document.getElementById("painelAssinatura");
+  var acoes = document.getElementById("painelAssinaturaAcoes");
+  if (!painel || !acoes || !s) return;
+  painel.textContent = "";
+  acoes.textContent = "";
+  var metodo = s.metodo === "cartao_recorrente" ? "Cartão de crédito (Mercado Pago)" : s.metodo === "pix_avulso" ? "Pix (pagamento mensal)" : "—";
+  painel.appendChild(linhaPainel("Plano", "Meta Viva — R$ 19,90/mês"));
+  painel.appendChild(linhaPainel("Status", ROTULOS_STATUS[s.codigo] || s.codigo));
+  painel.appendChild(linhaPainel("Forma de pagamento", metodo));
+  painel.appendChild(linhaPainel(s.codigo === "teste_ativo" ? "Teste grátis até" : s.codigo === "cortesia_ate" ? "Cortesia até" : "Acesso válido até",
+    (s.codigo === "conta_antiga" || s.codigo === "legado") ? "sem data definida" : dataBR(s.ateMs)));
+  if (s.renovacaoAutomatica && s.proximaCobrancaMs && s.proximaCobrancaMs > Date.now()) painel.appendChild(linhaPainel("Próxima cobrança", dataBR(s.proximaCobrancaMs) + " — R$ 19,90"));
+  painel.appendChild(linhaPainel("Renovação automática", s.renovacaoAutomatica ? "Sim" : "Não"));
+  if (!billingAtivo()) {
+    var aviso = document.createElement("p");
+    aviso.style.cssText = "opacity:0.7; font-size:13px; margin-top:8px;";
+    aviso.textContent = "Pagamentos pelo Mercado Pago ainda não estão ativos.";
+    painel.appendChild(aviso);
+    return;
+  }
+  function botao(texto, fn){ var b = document.createElement("button"); b.textContent = texto; b.style.cssText = "margin:4px 6px 0 0;"; b.onclick = fn; acoes.appendChild(b); }
+  if (s.metodo === "cartao_recorrente" && s.renovacaoAutomatica) botao("Cancelar assinatura", cancelarPeloPainel);
+  if (s.codigo === "renovacao_cartao_falhou") botao("Pagar este mês com Pix", renovarComPix);
+  if (!s.renovacaoAutomatica) {
+    botao(s.codigo === "pix_pendente" ? "Ver Pix pendente" : s.metodo === "pix_avulso" ? "Renovar com Pix" : "Pagar com Pix", renovarComPix);
+    botao("Assinar com cartão", assinarComCartao);
+  }
+}
+
+// Pix a partir da tela inicial / Configurações (quem ainda tem acesso)
+function renovarComPix(){
+  var s = window.situacaoAssinaturaAtual;
+  if (s && !s.bloqueado) aplicarTextoPaywall({ codigo: "renovacao_manual", bloqueado: false });
+  pagarComPix();
+}
+
+function voltarDoPaywall(){
+  document.getElementById("paywall").classList.add("hidden");
+  document.getElementById("painelPix").classList.add("hidden");
+  document.getElementById("home").classList.remove("hidden");
+  var avisoTopo = document.getElementById("avisoAssinatura");
+  if (avisoTopo) avisoTopo.classList.remove("hidden");
+}
+
+async function atualizarSituacaoAssinatura(){
+  var user = window.auth && window.auth.currentUser;
+  if (!user) return;
+  var direito = await window.lerDireitoPago(user.uid);
+  var legado = await window.getDoc(window.doc(window.db, "usuarios", user.uid));
+  var s = window.situacaoAssinaturaWeb(direito, legado.exists() ? legado.data() : null, Date.now(), window.fimTransicaoWeb());
+  window.situacaoAssinaturaAtual = s;
+  window.direitoPagoAtual = direito;
+  renderizarPainelAssinatura(s, direito);
+  mostrarAvisoAssinatura(s);
+}
+
+async function cancelarPeloPainel(){
+  var msg = document.getElementById("painelAssinaturaMsg");
+  try {
+    var r = await cancelarAssinaturaCartao();
+    if (!r) return;
+    msg.textContent = "Renovação cancelada. Seu acesso continua até " + (r.acessoAte ? dataBR(Date.parse(r.acessoAte)) : "o fim do período pago") + ".";
+    await atualizarSituacaoAssinatura();
+  } catch (e) {
+    msg.textContent = mensagemBilling(e);
+  }
+}
+
+// "Já paguei" do cartão: pede ao backend para consultar o Mercado Pago.
+function verificarCartaoNoBackend(){ return chamarBilling("/billing/cartao/verificar"); }
+
+async function jaAssineiComCartao(){
+  var erroEl = document.getElementById("paywallMpErro");
+  if (erroEl) erroEl.textContent = "Verificando com o Mercado Pago...";
+  try {
+    var r = await verificarCartaoNoBackend();
+    if (r.liberado) { if (erroEl) erroEl.textContent = "Assinatura confirmada! Liberando seu acesso..."; setTimeout(function(){ location.href = location.pathname; }, 1200); }
+    else if (erroEl) erroEl.textContent = "Ainda não recebemos a confirmação do Mercado Pago. Tente de novo em alguns instantes.";
+  } catch (e) {
+    if (erroEl) erroEl.textContent = e && e.codigo === "sem_assinatura_cartao" ? "Não encontramos uma assinatura no cartão para sua conta." : mensagemBilling(e);
+  }
+}
+
+async function cancelarAssinaturaCartao(){
+  if (!confirm("Cancelar a renovação automática? Você continua com acesso até o fim do período já pago.")) return null;
+  return chamarBilling("/billing/cartao/cancelar");
+}
+
+window.assinarComCartao = assinarComCartao;
+window.pagarComPix = pagarComPix;
+window.copiarCodigoPix = copiarCodigoPix;
+window.verificarPagamentoPix = verificarPagamentoPix;
+window.cancelarAssinaturaCartao = cancelarAssinaturaCartao;
+window.verificarCartaoNoBackend = verificarCartaoNoBackend;
+window.jaAssineiComCartao = jaAssineiComCartao;
+window.mostrarAvisoAssinatura = mostrarAvisoAssinatura;
+window.aplicarTextoPaywall = aplicarTextoPaywall;
+window.renderizarPainelAssinatura = renderizarPainelAssinatura;
+window.renovarComPix = renovarComPix;
+window.voltarDoPaywall = voltarDoPaywall;
+window.atualizarSituacaoAssinatura = atualizarSituacaoAssinatura;
 </script>
 </body>
 </html>

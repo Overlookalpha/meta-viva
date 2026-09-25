@@ -1,0 +1,12 @@
+# Backend de billing (Mercado Pago). NÃO publicar sem autorização — ver docs/v2/BILLING.md.
+# Site Netlify próprio (separado do webhook da Stripe). Base directory: services/billing
+# As funções importam ../stripe-webhook/lib e ../../packages/core: o repositório
+# inteiro precisa estar disponível no build (deploy ligado ao Git ou pasta raiz).
+
+[build]
+  command = "echo 'sem build'"
+  publish = "public"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"

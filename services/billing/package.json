@@ -1,0 +1,13 @@
+{
+  "name": "mv-billing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Backend de billing do Meta Viva (Netlify Functions): Mercado Pago cartão recorrente + Pix, independente de provedor. Sem dependências de runtime. NÃO publicado.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.unit.test.mjs\""
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

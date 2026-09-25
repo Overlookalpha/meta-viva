@@ -8,6 +8,22 @@ export const CORTE_COBRANCA_MS = Date.parse("2026-09-06T21:32:46Z"); // 17887303
 export const HORAS_TESTE_GRATIS = 24;
 
 /**
+ * Lançamento oficial do billing novo (data L), em ms. `null` = AINDA NÃO
+ * DEFINIDO — definir só na ativação (Fase E), junto com
+ * LANCAMENTO_BILLING_ISO (index.html) e transicaoEncerrada() (firestore.rules).
+ * Um teste (packages/core/test/situacao.test.mjs) garante que os três batem.
+ */
+export const LANCAMENTO_BILLING_MS = null;
+
+/** Cortesia das contas antigas e do fallback Stripe de teste: D = L + 30 dias. */
+export const DIAS_CORTESIA_TRANSICAO = 30;
+
+/** Data D (fim da transição) em ms, ou null enquanto L não estiver definido. */
+export function fimTransicaoMs(lancamentoMs = LANCAMENTO_BILLING_MS) {
+  return lancamentoMs == null ? null : lancamentoMs + DIAS_CORTESIA_TRANSICAO * 86_400_000;
+}
+
+/**
  * Campos do documento legado usuarios/{uid} que o navegador/app NÃO pode
  * alterar. Espelhado em firebase/firestore.rules (camposProtegidosLegado).
  */
@@ -37,6 +53,10 @@ export const caminhos = Object.freeze({
   avisoTelegram: (uid, chave) => `usuarios/${uid}/avisosTelegram/${chave}`,
   // Só backend (Admin SDK) escreve:
   assinatura: (uid) => `assinaturas/${uid}`,
+  billingAssinatura: (id) => `billingAssinaturas/${id}`,
+  billingPagamento: (id) => `billingPagamentos/${id}`,
+  billingCheckout: (id) => `billingCheckouts/${id}`,
+  billingEvento: (id) => `billingEventos/${id}`,
   stripeCliente: (customerId) => `stripeClientes/${customerId}`,
   stripeEvento: (eventId) => `stripeEventos/${eventId}`,
   estadoMigracao: (uid) => `migracaoV2/${uid}`,

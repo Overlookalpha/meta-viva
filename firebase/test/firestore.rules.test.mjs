@@ -186,6 +186,64 @@ test("V2 acesso pago: sem assinatura após o teste grátis não escreve, mas con
   await assertSucceeds(setDoc(doc(b, "usuarios/bob/movimentos/m1"), movimento("entrada", 100)));
 });
 
+test("billing: acessoComCarenciaAte decide o acesso (expira sozinho); `ativa` antigo não ressuscita", async () => {
+  await semRegras(async (s) => {
+    for (const uid of ["ana", "bia", "caio"]) await setDoc(doc(s, `usuarios/${uid}`), legadoCompleto({ criadoEm: Timestamp.fromMillis(Date.now() - 25 * HORA) }));
+    await setDoc(doc(s, "assinaturas/ana"), { acessoAte: Timestamp.fromMillis(Date.now() + 24 * HORA), acessoComCarenciaAte: Timestamp.fromMillis(Date.now() + 4 * 24 * HORA) });
+    // período pago acabou há 2 dias, mas ainda na carência de 3 dias
+    await setDoc(doc(s, "assinaturas/bia"), { acessoAte: Timestamp.fromMillis(Date.now() - 48 * HORA), acessoComCarenciaAte: Timestamp.fromMillis(Date.now() + 24 * HORA) });
+    // venceu (passou da carência) — `ativa: true` de um webhook antigo não libera
+    await setDoc(doc(s, "assinaturas/caio"), { ativa: true, acessoAte: Timestamp.fromMillis(Date.now() - 5 * 24 * HORA), acessoComCarenciaAte: Timestamp.fromMillis(Date.now() - 2 * 24 * HORA) });
+  });
+  await assertSucceeds(setDoc(doc(db("ana"), "usuarios/ana/movimentos/m1"), movimento("entrada", 100)));
+  await assertSucceeds(setDoc(doc(db("bia"), "usuarios/bia/movimentos/m1"), movimento("entrada", 100)));
+  await assertFails(setDoc(doc(db("caio"), "usuarios/caio/movimentos/m1"), movimento("entrada", 100)));
+  await assertSucceeds(getDoc(doc(db("caio"), "assinaturas/caio")));
+});
+
+test("billing: cliente não grava direito nem lê/escreve coleções de cobrança", async () => {
+  await semRegras(async (s) => {
+    await setDoc(doc(s, "usuarios/ana"), legadoCompleto());
+    await setDoc(doc(s, "billingPagamentos/pix_1"), { uid: "ana", estado: "pendente" });
+  });
+  const a = db("ana");
+  await assertFails(setDoc(doc(a, "assinaturas/ana"), { acessoComCarenciaAte: Timestamp.fromMillis(Date.now() + 1e12) }));
+  await assertFails(updateDoc(doc(a, "usuarios/ana"), { assinaturaAtiva: true }));
+  for (const c of ["billingPagamentos/pix_1", "billingAssinaturas/mp_1", "billingCheckouts/chk_1", "billingEventos/mp_1"]) {
+    await assertFails(getDoc(doc(a, c)));
+    await assertFails(setDoc(doc(a, c), { uid: "ana", estado: "aprovado" }));
+  }
+});
+
+test("transição: com L definido, conta antiga e Stripe de teste têm cortesia até D = L + 30 dias", async () => {
+  const texto = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  const marcador = "return false; // LANCAMENTO_BILLING: pendente";
+  if (!texto.includes(marcador)) return; // L já definido no arquivo: coberto pelos outros testes
+  const cenario = async (projectId, lancamentoMs, esperado) => {
+    const regras = texto.replace(marcador, `return request.time >= timestamp.value(${lancamentoMs}) + duration.value(30, 'd');`);
+    const e = await initializeTestEnvironment({ projectId, firestore: { rules: regras } });
+    try {
+      await e.withSecurityRulesDisabled(async (ctx) => {
+        const s = ctx.firestore();
+        await setDoc(doc(s, "usuarios/antiga"), legadoCompleto());
+        await setDoc(doc(s, "usuarios/stripe"), legadoCompleto({ assinaturaAtiva: true, criadoEm: Timestamp.fromMillis(Date.now() - 25 * HORA) }));
+        await setDoc(doc(s, "usuarios/paga"), legadoCompleto());
+        await setDoc(doc(s, "assinaturas/paga"), { acessoAte: Timestamp.fromMillis(Date.now() + 24 * HORA), acessoComCarenciaAte: Timestamp.fromMillis(Date.now() + 4 * 24 * HORA) });
+      });
+      for (const uid of ["antiga", "stripe"]) {
+        const escrita = setDoc(doc(e.authenticatedContext(uid).firestore(), `usuarios/${uid}/movimentos/m1`), movimento("entrada", 100));
+        await (esperado ? assertSucceeds(escrita) : assertFails(escrita));
+      }
+      // quem tem assinatura válida continua normal em qualquer caso
+      await assertSucceeds(setDoc(doc(e.authenticatedContext("paga").firestore(), "usuarios/paga/movimentos/m1"), movimento("entrada", 100)));
+    } finally {
+      await e.cleanup();
+    }
+  };
+  await cenario("demo-metaviva-transicao-aberta", Date.now() - 10 * 24 * HORA, true);    // D daqui a 20 dias
+  await cenario("demo-metaviva-transicao-encerrada", Date.now() - 40 * 24 * HORA, false); // D foi há 10 dias
+});
+
 function conta(extra = {}) {
   return {
     versaoSchema: 2, nome: "Luz", valorCentavos: 4590, moeda: "EUR", vencimento: "2026-10-05", status: "pendente",

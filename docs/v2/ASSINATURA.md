@@ -1,5 +1,8 @@
 # Assinatura, pagamentos e webhook
 
+> **Mercado Pago (cartão + Pix):** ver [BILLING.md](BILLING.md). Este documento trata da Stripe,
+> que continua em modo teste e não foi alterada.
+
 ## Como é hoje (produção)
 
 - Payment Link do Stripe **em modo teste** (`buy.stripe.com/test_...`) com

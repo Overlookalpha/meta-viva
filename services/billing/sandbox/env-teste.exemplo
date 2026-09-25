@@ -1,0 +1,9 @@
+# Modelo do arquivo de credenciais de TESTE do laboratório (Fase C).
+# Copie para services/billing/.env.teste (esse arquivo é ignorado pelo Git: regra .env.* do .gitignore)
+# e preencha SOMENTE com credenciais da CONTA VENDEDORA DE TESTE (usuário TESTUSER...).
+# O laboratório recusa iniciar se o token não for de uma conta de teste.
+# Nunca cole aqui credenciais da sua conta real.
+
+MP_ACCESS_TOKEN=
+MP_USER_ID=
+MP_WEBHOOK_SECRET=

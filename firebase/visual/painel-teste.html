@@ -1,0 +1,68 @@
+<!-- 🧪 Painel do TESTE LOCAL — injetado só por firebase/visual/servidor.mjs. Não existe no index.html. -->
+<div id="painelTesteLocal" style="position:fixed; left:10px; bottom:10px; z-index:99999; width:290px; background:#1f2937; color:#f9fafb; border:2px solid #f59e0b; border-radius:10px; padding:10px; font:13px/1.4 sans-serif; box-shadow:0 4px 18px rgba(0,0,0,.4);">
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <strong>🧪 Teste local (emulador)</strong>
+    <button id="ptlMinimizar" style="background:none; border:none; color:#f9fafb; cursor:pointer; font-size:16px;">–</button>
+  </div>
+  <div id="ptlCorpo">
+    <div style="opacity:.8; font-size:11.5px; margin:4px 0 8px;">Sem produção: Firebase = emulador demo-metaviva, Mercado Pago = simulado.</div>
+    <label>Cenário</label>
+    <select id="ptlCenario" style="width:100%; margin:2px 0 6px;"></select>
+    <button id="ptlAplicar" style="width:100%;">Aplicar cenário e recarregar</button>
+    <label style="display:block; margin-top:8px;">Lançamento do billing (data L)</label>
+    <select id="ptlLancamento" style="width:100%; margin:2px 0 6px;">
+      <option value="null">L pendente (hoje)</option>
+      <option value="10">L foi há 10 dias (cortesia até D)</option>
+      <option value="40">L foi há 40 dias (D já passou)</option>
+    </select>
+    <div style="display:flex; gap:6px; margin-top:4px;">
+      <button id="ptlPixPago" style="flex:1;">Simular Pix pago</button>
+      <button id="ptlConfig" style="flex:1;">Config → Assinatura</button>
+    </div>
+    <div id="ptlMsg" style="margin-top:6px; font-size:12px; color:#fcd34d;"></div>
+  </div>
+</div>
+<script>
+(function(){
+  var CENARIOS = __CENARIOS__;
+  var LANCAMENTO = __LANCAMENTO__;
+  var sel = document.getElementById("ptlCenario");
+  Object.keys(CENARIOS).forEach(function(k){ var o = document.createElement("option"); o.value = k; o.textContent = CENARIOS[k]; sel.appendChild(o); });
+  try { var ultimo = sessionStorage.getItem("ptlCenario"); if (ultimo) sel.value = ultimo; } catch (e) {}
+  document.getElementById("ptlLancamento").value = LANCAMENTO === null ? "null" : String(LANCAMENTO);
+  var msg = document.getElementById("ptlMsg");
+  async function post(rota, corpo){
+    var u = window.auth && window.auth.currentUser;
+    if (!u) { msg.textContent = "Crie/entre numa conta de teste primeiro (qualquer e-mail; fica só no emulador)."; throw new Error("sem login"); }
+    var t = await u.getIdToken();
+    var r = await fetch(rota, { method: "POST", headers: { "Authorization": "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(corpo || {}) });
+    var j = await r.json().catch(function(){ return {}; });
+    if (!r.ok) { msg.textContent = "Erro: " + (j.erro || r.status); throw new Error(j.erro); }
+    return j;
+  }
+  document.getElementById("ptlAplicar").onclick = async function(){
+    msg.textContent = "Montando cenário...";
+    try { sessionStorage.setItem("ptlCenario", sel.value); } catch (e) {}
+    await post("/__teste/cenario", { cenario: sel.value });
+    location.href = "/";
+  };
+  document.getElementById("ptlLancamento").onchange = async function(e){
+    var v = e.target.value;
+    await post("/__teste/lancamento", { dias: v === "null" ? null : Number(v) });
+    location.href = "/";
+  };
+  document.getElementById("ptlPixPago").onclick = async function(){
+    var r = await post("/__teste/pix-pago");
+    msg.textContent = r.pagos ? "Pix marcado como pago no Mercado Pago simulado. Toque em “Já paguei”." : "Nenhum Pix pendente.";
+  };
+  document.getElementById("ptlConfig").onclick = function(){
+    document.getElementById("paywall").classList.add("hidden");
+    if (window.abrirAba) window.abrirAba("configuracoes");
+    var alvo = document.getElementById("tituloPainelAssinatura");
+    if (alvo) alvo.scrollIntoView({ block: "start" });
+  };
+  document.getElementById("ptlMinimizar").onclick = function(){
+    var c = document.getElementById("ptlCorpo"); c.style.display = c.style.display === "none" ? "" : "none";
+  };
+})();
+</script>

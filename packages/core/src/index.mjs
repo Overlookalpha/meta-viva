@@ -7,6 +7,8 @@ export * from "./datas.mjs";
 export * from "./esquema.mjs";
 export * from "./perfil.mjs";
 export * from "./acesso.mjs";
+export * from "./billing.mjs";
+export * from "./situacao.mjs";
 export * from "./razao.mjs";
 export * from "./contas.mjs";
 export * from "./legado/chaves.mjs";

@@ -43,6 +43,16 @@
       "collectionGroup": "contas",
       "fieldPath": "legado",
       "indexes": []
+    },
+    {
+      "collectionGroup": "billingPagamentos",
+      "fieldPath": "qrCodeBase64",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "billingPagamentos",
+      "fieldPath": "qrCode",
+      "indexes": []
     }
   ]
 }

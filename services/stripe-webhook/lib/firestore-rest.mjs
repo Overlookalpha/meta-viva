@@ -76,6 +76,13 @@ export function decodificarCampos(fields) {
 
 // ---------- Cliente ----------
 
+const OPERADORES = Object.freeze({ "==": "EQUAL", "<": "LESS_THAN", "<=": "LESS_THAN_OR_EQUAL", ">": "GREATER_THAN", ">=": "GREATER_THAN_OR_EQUAL", in: "IN" });
+
+/** Nomes de campo com caracteres fora de [A-Za-z0-9_] precisam de crases no updateMask. */
+function caminhoDeCampo(nome) {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(nome) ? nome : "`" + nome.replace(/`/g, "\\`") + "`";
+}
+
 export function criarClienteFirestore({ projectId, obterToken, fetch: f = fetch, emuladorHost = null }) {
   if (!projectId) throw new Error("projectId ausente");
   const raiz = emuladorHost ? `http://${emuladorHost}/v1` : "https://firestore.googleapis.com/v1";
@@ -88,30 +95,110 @@ export function criarClienteFirestore({ projectId, obterToken, fetch: f = fetch,
     return resp;
   }
 
+  const paraWrites = (escritas) => escritas.map((e) => ({
+    update: { name: nomeDoc(e.caminho), fields: codificarCampos(e.campos) },
+    ...(e.mesclar ? { updateMask: { fieldPaths: Object.keys(e.campos).map(caminhoDeCampo) } } : {}),
+    ...(e.exigirExistente ? { currentDocument: { exists: true } } : {}),
+    ...(e.exigirInexistente ? { currentDocument: { exists: false } } : {}),
+  }));
+
+  async function lerDoc(caminho, transacao) {
+    if (transacao) {
+      // Dentro de transação: documents:batchGet (o GET ?transaction= de um
+      // documento inexistente fica pendurado no emulador do Firestore).
+      const resp = await chamar(`${raiz}/${banco}/documents:batchGet`, { method: "POST", body: JSON.stringify({ documents: [nomeDoc(caminho)], transaction: transacao }) });
+      if (!resp.ok) throw Object.assign(new Error(`Firestore batchGet ${caminho}: HTTP ${resp.status}`), { status: resp.status });
+      const [item] = await resp.json();
+      return item && item.found ? decodificarCampos(item.found.fields) : null;
+    }
+    const resp = await chamar(`${raiz}/${nomeDoc(caminho)}`);
+    if (resp.status === 404) return null;
+    if (!resp.ok) throw new Error(`Firestore GET ${caminho}: HTTP ${resp.status}`);
+    return decodificarCampos((await resp.json()).fields);
+  }
+
+  async function consultar(colecao, filtros, { limite = 500, transacao = null } = {}) {
+    const clausulas = filtros.map(([campo, op, valor]) => ({
+      fieldFilter: { field: { fieldPath: campo }, op: OPERADORES[op] || op, value: codificar(valor) },
+    }));
+    const where = clausulas.length === 1 ? clausulas[0] : clausulas.length ? { compositeFilter: { op: "AND", filters: clausulas } } : undefined;
+    const resp = await chamar(`${raiz}/${banco}/documents:runQuery`, {
+      method: "POST",
+      body: JSON.stringify({
+        structuredQuery: { from: [{ collectionId: colecao }], ...(where ? { where } : {}), limit: limite },
+        ...(transacao ? { transaction: transacao } : {}),
+      }),
+    });
+    if (!resp.ok) throw Object.assign(new Error(`Firestore runQuery ${colecao}: HTTP ${resp.status}`), { status: resp.status });
+    const linhas = await resp.json();
+    return linhas.filter((l) => l.document).map((l) => ({ id: l.document.name.split("/").pop(), dados: decodificarCampos(l.document.fields) }));
+  }
+
+  async function commit(escritas, transacao = null) {
+    const resp = await chamar(`${raiz}/${banco}/documents:commit`, {
+      method: "POST",
+      body: JSON.stringify({ writes: paraWrites(escritas), ...(transacao ? { transaction: transacao } : {}) }),
+    });
+    if (resp.ok) return;
+    const erro = new Error(`Firestore commit: HTTP ${resp.status}`);
+    erro.status = resp.status; // 409 = conflito de transação, 400/412 = pré-condição (exists) falhou
+    throw erro;
+  }
+
   return {
     nomeDoc,
 
     /** Lê um documento; null se não existir. */
     async ler(caminho) {
-      const resp = await chamar(`${raiz}/${nomeDoc(caminho)}`);
-      if (resp.status === 404) return null;
-      if (!resp.ok) throw new Error(`Firestore GET ${caminho}: HTTP ${resp.status}`);
-      return decodificarCampos((await resp.json()).fields);
+      return lerDoc(caminho, null);
     },
 
     /**
      * Grava tudo ATOMICAMENTE (tudo ou nada).
-     * @param {{caminho:string, campos:object, mesclar?:boolean}[]} escritas
+     * @param {{caminho:string, campos:object, mesclar?:boolean, exigirExistente?:boolean, exigirInexistente?:boolean}[]} escritas
      *   mesclar=true -> só os campos informados (updateMask), preserva o resto.
      */
     async gravar(escritas) {
-      const writes = escritas.map((e) => ({
-        update: { name: nomeDoc(e.caminho), fields: codificarCampos(e.campos) },
-        ...(e.mesclar ? { updateMask: { fieldPaths: Object.keys(e.campos) } } : {}),
-        ...(e.exigirExistente ? { currentDocument: { exists: true } } : {}),
-      }));
-      const resp = await chamar(`${raiz}/${banco}/documents:commit`, { method: "POST", body: JSON.stringify({ writes }) });
-      if (!resp.ok) throw new Error(`Firestore commit: HTTP ${resp.status}`);
+      await commit(escritas, null);
+    },
+
+    /** Documentos de `colecao` que batem com TODOS os filtros [campo, "==", valor]. */
+    async buscar(colecao, filtros, opcoes) {
+      return consultar(colecao, filtros, opcoes);
+    },
+
+    /**
+     * Transação leitura-escrita: `fn(tx)` lê com tx.ler/tx.buscar e devolve
+     * a lista de escritas; o commit só acontece se nada lido mudou no meio.
+     * Em conflito (HTTP 409 = ABORTED, na leitura ou no commit), desfaz e
+     * repete com espera crescente e aleatória (até `tentativas`).
+     */
+    async emTransacao(fn, { tentativas = 8, esperaBaseMs = 40 } = {}) {
+      let ultimoErro = null;
+      for (let i = 0; i < tentativas; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, esperaBaseMs * 2 ** Math.min(i, 6) * (0.5 + Math.random())));
+        const resp = await chamar(`${raiz}/${banco}/documents:beginTransaction`, { method: "POST", body: JSON.stringify({ options: { readWrite: {} } }) });
+        if (!resp.ok) throw new Error(`Firestore beginTransaction: HTTP ${resp.status}`);
+        const { transaction } = await resp.json();
+        const tx = { ler: (c) => lerDoc(c, transaction), buscar: (col, filtros, op = {}) => consultar(col, filtros, { ...op, transacao: transaction }) };
+        let resultado;
+        try {
+          resultado = await fn(tx);
+        } catch (erro) {
+          await chamar(`${raiz}/${banco}/documents:rollback`, { method: "POST", body: JSON.stringify({ transaction }) }).catch(() => {});
+          if (erro.status !== 409) throw erro;
+          ultimoErro = erro;
+          continue;
+        }
+        try {
+          await commit(resultado.escritas || [], transaction);
+          return resultado;
+        } catch (erro) {
+          if (erro.status !== 409) throw erro; // só conflito de concorrência vale repetir
+          ultimoErro = erro;
+        }
+      }
+      throw ultimoErro || new Error("Firestore: transação não concluída");
     },
 
     /** Primeiro documento de `colecao` com campo == valor (string). */

@@ -49,7 +49,7 @@ test("meta mensal e categorias base em centavos batem com os percentuais do lega
 test("acesso: assinatura, conta antiga, teste de 24h e bloqueio", () => {
   const depoisDoCorte = CORTE_COBRANCA_MS + 10 * 86_400_000;
   const criado = new TimestampFalso(depoisDoCorte / 1000);
-  assert.equal(calcularAcesso({ assinatura: { ativa: true }, legado: { criadoEm: criado }, agoraMs: depoisDoCorte + 1e9 }).motivo, "assinatura");
+  assert.equal(calcularAcesso({ assinatura: { ativa: true }, legado: { criadoEm: criado }, agoraMs: depoisDoCorte + 1e9 }).motivo, "assinatura_stripe");
   assert.equal(calcularAcesso({ legado: { assinaturaAtiva: true, criadoEm: criado }, agoraMs: depoisDoCorte + 1e9 }).motivo, "assinatura_legado");
   assert.equal(calcularAcesso({ legado: {}, agoraMs: depoisDoCorte }).motivo, "conta_anterior_cobranca");
   assert.equal(calcularAcesso({ legado: { criadoEm: new TimestampFalso(CORTE_COBRANCA_MS / 1000 - 1) }, agoraMs: depoisDoCorte }).temAcesso, true);
