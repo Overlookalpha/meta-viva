@@ -64,4 +64,30 @@ export class EscritorSeguro {
     }
     return { gravados, simulados: 0 };
   }
+
+  /**
+   * Grava `escritas` numa TRANSAÇÃO, só se o documento `caminhoConferido`
+   * (lido, nunca escrito) ainda tiver o updateTime esperado. Usado pela
+   * ativação do V2: se o usuário mexeu no app antigo depois da validação,
+   * nada é gravado. Retorna { gravado: boolean, motivo }.
+   */
+  async gravarSeInalterado({ caminhoConferido, atualizadoEmEsperado, escritas }) {
+    for (const e of escritas) {
+      if (e.op !== "set" && e.op !== "update") throw new EscritaProibidaError("Operação não permitida: " + e.op);
+      this.#verificar(e.caminho);
+    }
+    this.registro.push(...escritas.map((e) => ({ op: e.op, caminho: e.caminho })));
+    if (this.modo === "simular") return { gravado: false, motivo: "simulado" };
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(this.db.doc(caminhoConferido));
+      const atual = snap.exists ? snap.updateTime.toDate().toISOString() : null;
+      if (atual !== atualizadoEmEsperado) return { gravado: false, motivo: "documento_conferido_mudou" };
+      for (const e of escritas) {
+        const ref = this.db.doc(e.caminho);
+        if (e.op === "set") tx.set(ref, e.dados);
+        else tx.update(ref, e.dados);
+      }
+      return { gravado: true, motivo: null };
+    });
+  }
 }

@@ -10,7 +10,8 @@
     "backup:verificar": "node src/cli-backup.mjs verificar",
     "inventario": "node src/cli-inventario.mjs",
     "migrar": "node src/cli-migrar.mjs",
-    "validar": "node src/cli-validar.mjs"
+    "validar": "node src/cli-validar.mjs",
+    "ativar-v2": "node src/cli-ativar-v2.mjs"
   },
   "dependencies": {
     "@metaviva/core": "file:../packages/core",
