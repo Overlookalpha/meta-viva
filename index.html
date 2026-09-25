@@ -1741,6 +1741,19 @@ let quizPerfilPendente = null;
 // foi carregado do servidor (ou é uma conta nova). Evita gravar arrays
 // vazios da memória por cima dos dados reais.
 let estadoCarregadoDoServidor = false;
+// 🔥 V2 — LANÇAMENTOS. Por usuário: só quando migracaoV2/{uid}.fase for
+// "v2_ativo" (gravado SÓ pela ferramenta de migração, depois de validar a
+// cópia). Nesse modo, saldo, reserva, dívida, entradas, saídas e histórico da
+// reserva vêm da razão usuarios/{uid}/movimentos, e cada operação vira um
+// movimento novo. Sem essa marca, tudo continua no documento legado.
+let modoV2Lancamentos = false;
+let movimentosV2 = [];
+function lancarV2(tipo, valor, extras){
+  if(!modoV2Lancamentos) return;
+  if(typeof window.gravarMovimentoV2 === "function"){
+    window.gravarMovimentoV2(tipo, valor, extras || {});
+  }
+}
 const mapaEmojis = {
   "viagem": "✈️",
   "viajar": "✈️",
@@ -2183,6 +2196,8 @@ function resetarEstadoLocal(){
   aplicarTema("verde", false);
 
   estadoCarregadoDoServidor = false;
+  modoV2Lancamentos = false;
+  movimentosV2 = [];
   const checkSistema10 = document.getElementById("toggleSistema10");
   if(checkSistema10) checkSistema10.checked = false;
 
@@ -2616,6 +2631,7 @@ function guardarNaReserva(){
     return;
   }
 
+  lancarV2("reserva_deposito", valor);
   // Move dinheiro do saldo para reserva oficial
   saldo -= valor;
   valorGuardado += valor;
@@ -2850,6 +2866,7 @@ function atualizarParcelasVisuais(){
     return;
   }
 
+  lancarV2("desafio_parcela", desafio.valorParcela, { descricao: desafio.nome });
   // 💸 Desconta do saldo
   saldo -= desafio.valorParcela;
 
@@ -3287,6 +3304,7 @@ function confirmarSaida(){
     return;
   }
 
+  lancarV2("saida", valor, { categoriaNome: categorias[indexCategoria].nome, subcategoriaNome: categorias[indexCategoria].subcategorias[indexSub].nome });
   saldo -= valor;
   saidasTotal += valor;
   // 🔥 SISTEMA 10%
@@ -3402,6 +3420,7 @@ else if(porcentagem >= 80){
     return;
   }
 
+  lancarV2("entrada", valor, { contraparte: nome });
   // Soma valores
   entradasTotal += valor;
   saldo += valor;
@@ -3877,6 +3896,7 @@ function itemPassaFiltroMes(item, mesAnoSelecionado){
     return;
   }
 
+  lancarV2("emprestimo_interno", valor);
   // Sai da reserva
   valorGuardado -= valor;
   registrarMovimentoReserva(-valor);
@@ -3920,6 +3940,7 @@ function itemPassaFiltroMes(item, mesAnoSelecionado){
     return;
   }
 
+  lancarV2("emprestimo_pagamento", valor);
   // Sai do saldo
   saldo -= valor;
 
@@ -3985,6 +4006,7 @@ function itemPassaFiltroMes(item, mesAnoSelecionado){
     }
   }
 
+  lancarV2("reserva_saque", valor, { categoriaNome: "Reserva", subcategoriaNome: "Saque - " + motivo });
   // 💸 Executa saque
   valorGuardado -= valor;
   registrarMovimentoReserva(-valor);
@@ -4657,6 +4679,7 @@ async function salvarNovaConta(){
     return;
   }
 
+  lancarV2("conta_paga", conta.valor, { descricao: conta.nome, categoriaNome: conta.categoria || "Contas", subcategoriaNome: conta.subcategoria || conta.nome });
   // 💸 Baixa do saldo
   saldo -= conta.valor;
   saidasTotal += conta.valor;
@@ -4785,6 +4808,7 @@ if(sistema10Ativo){
     return;
   }
 
+  lancarV2(valor > 0 ? "ajuste_saldo_credito" : "ajuste_saldo_debito", Math.abs(valor));
   // Aplica ajuste
   saldo += valor;
 
@@ -4864,6 +4888,7 @@ if(sistema10Ativo){
     return;
   }
 
+  lancarV2("reserva_deposito", valor, { natureza: "sistema10" });
   // 🔥 Move dinheiro do saldo para reserva
   saldo -= valor;
   valorGuardado += valor;
@@ -5790,8 +5815,17 @@ import {
   setDoc,
   updateDoc,
   getDoc,
+  getDocs,
+  collection,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// Núcleo compartilhado (packages/core) — mesmas regras do app e do backend.
+import {
+  novoMovimentoApp,
+  visaoLegadaDosMovimentos,
+  centavosDoValorDigitado
+} from "./packages/core/src/lancamentos.mjs";
 
 import {
   getStorage,
@@ -5913,7 +5947,7 @@ async function salvarEstadoCompleto(){
 
   try{
 
-    await updateDoc(doc(db, "usuarios", user.uid), {
+    const campos = {
 
       saldo: saldo,
       reserva: valorGuardado,
@@ -5945,7 +5979,21 @@ async function salvarEstadoCompleto(){
       mesReferenciaCategorias: mesReferenciaCategorias,
       anoReferenciaCategorias: anoReferenciaCategorias
 
-    });
+    };
+
+    // V2: os lançamentos vivem na razão (movimentos). O documento legado
+    // deixa de receber saldo/reserva/dívida e as listas de lançamentos —
+    // fica congelado nesses campos (contas, categorias etc. seguem nele).
+    if(modoV2Lancamentos){
+      delete campos.saldo;
+      delete campos.reserva;
+      delete campos.divida;
+      delete campos.entradas;
+      delete campos.saidas;
+      delete campos.reservaHistorico;
+    }
+
+    await updateDoc(doc(db, "usuarios", user.uid), campos);
 
     console.log("🔥 Estado salvo no Firestore");
 
@@ -5955,6 +6003,64 @@ async function salvarEstadoCompleto(){
 }
 
 window.salvarEstadoCompleto = salvarEstadoCompleto;
+
+// ---------- V2: lançamentos na razão (usuarios/{uid}/movimentos) ----------
+
+// Saldo, reserva, dívida e as listas usadas pelas telas vêm da razão.
+function aplicarMovimentosV2(){
+  const visao = visaoLegadaDosMovimentos(movimentosV2);
+  saldo = visao.saldo;
+  valorGuardado = visao.reserva;
+  dividaAtual = visao.divida;
+  historicoEntradas = visao.entradas;
+  historicoSaidas = visao.saidas;
+  historicoReserva = visao.reservaHistorico;
+  entradasTotal = historicoEntradas.reduce((acc, item) => acc + item.valor, 0);
+  saidasTotal = historicoSaidas.reduce((acc, item) => acc + item.valor, 0);
+}
+
+function atualizarTelaFinanceiraV2(){
+  document.getElementById("saldoValor").innerText = moedaUsuario + " " + saldo.toFixed(2);
+  document.getElementById("reservaValor").innerText = moedaUsuario + " " + valorGuardado.toFixed(2);
+  const dividaTexto = document.getElementById("dividaAtualTexto");
+  if(dividaTexto) dividaTexto.innerText = dividaAtual.toFixed(2);
+  atualizarCardsHome();
+  atualizarProgresso();
+  atualizarDividaHeader();
+}
+
+// Chamada por lancarV2() nas operações que mexem em dinheiro. A tela já foi
+// atualizada pela lógica antiga; aqui o movimento é gravado e a memória é
+// recalculada a partir da razão (em caso de falha, desfaz na tela).
+async function gravarMovimentoV2(tipo, valor, extras){
+  const user = auth.currentUser;
+  if(!user || !modoV2Lancamentos) return;
+  const valorCentavos = centavosDoValorDigitado(Number(valor));
+  try{
+    if(!valorCentavos || valorCentavos <= 0) throw new Error("valor inválido");
+    const dados = novoMovimentoApp({ tipo, valorCentavos, moedaSimbolo: moedaUsuario, ...extras });
+    const ref = doc(collection(db, "usuarios", user.uid, "movimentos"));
+    await setDoc(ref, { ...dados, criadoEm: serverTimestamp() });
+    movimentosV2.push({ id: ref.id, dados: { ...dados, criadoEm: new Date() } });
+  } catch(error){
+    console.log("Erro ao gravar lançamento V2:", error);
+    alert("Não foi possível registrar este lançamento. Nada foi alterado — tente novamente.");
+  }
+  aplicarMovimentosV2();
+  atualizarTelaFinanceiraV2();
+}
+window.gravarMovimentoV2 = gravarMovimentoV2;
+
+// Lê a marca de ativação. Com as regras atuais de produção a leitura é
+// negada -> null -> legado (comportamento de hoje).
+async function lerFaseMigracaoV2(uid){
+  try{
+    const snap = await getDoc(doc(db, "migracaoV2", uid));
+    return snap.exists() ? (snap.data().fase || null) : null;
+  } catch(error){
+    return null;
+  }
+}
 
 // 🔥 Direito de acesso pago (assinaturas/{uid}), gravado SÓ pelo backend.
 // Com as regras atuais de produção esta leitura é negada (a coleção ainda não
@@ -6187,6 +6293,24 @@ onAuthStateChanged(auth, async (user) => {
     // ✅ CORREÇÃO: o checkbox do Sistema 10% agora reflete o que está salvo
     const checkSistema10 = document.getElementById("toggleSistema10");
     if(checkSistema10) checkSistema10.checked = sistema10Ativo;
+
+    // 🔥 V2 dos lançamentos: só para contas já migradas e ativadas.
+    modoV2Lancamentos = false;
+    movimentosV2 = [];
+    if(await lerFaseMigracaoV2(user.uid) === "v2_ativo"){
+      try{
+        const snapMov = await getDocs(collection(db, "usuarios", user.uid, "movimentos"));
+        movimentosV2 = snapMov.docs.map((d) => ({ id: d.id, dados: d.data() }));
+        modoV2Lancamentos = true;
+        aplicarMovimentosV2();
+      } catch(error){
+        // Conta está no V2 mas a razão não carregou: não mostrar nem gravar
+        // valores antigos (estadoCarregadoDoServidor continua false).
+        console.log("Erro ao carregar lançamentos V2:", error);
+        alert("Não foi possível carregar os seus lançamentos. Verifique a ligação e recarregue a página.");
+        return;
+      }
+    }
 
     // Tudo carregado do servidor: a partir daqui pode salvar.
     estadoCarregadoDoServidor = true;

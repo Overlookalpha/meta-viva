@@ -5,7 +5,9 @@ docs
 firebase
 migration
 services
-packages
+# packages/core/src é servido: o site importa o núcleo compartilhado
+packages/core/test
+packages/core/package.json
 node_modules
 backups
 relatorios

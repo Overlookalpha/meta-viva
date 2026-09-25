@@ -8,7 +8,7 @@ import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebas
 import {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp, deleteField, Timestamp,
 } from "firebase/firestore";
-import { efeitosPara, TIPOS_MOVIMENTO_CLIENTE, CORTE_COBRANCA_MS } from "../../packages/core/src/index.mjs";
+import { efeitosPara, TIPOS_MOVIMENTO_CLIENTE, CORTE_COBRANCA_MS, novoMovimentoApp } from "../../packages/core/src/index.mjs";
 
 let env;
 const HORA = 3_600_000;
@@ -140,6 +140,18 @@ test("V2 movimentos: todo tipo da tabela de efeitos do core é aceito", async ()
   for (const tipo of TIPOS_MOVIMENTO_CLIENTE) {
     await assertSucceeds(setDoc(doc(a, "usuarios/alice/movimentos/m-" + tipo), movimento(tipo, 1234)));
   }
+});
+
+test("V2 movimentos: o que o site grava (novoMovimentoApp) é aceito para todo tipo", async () => {
+  await semRegras((s) => setDoc(doc(s, "usuarios/alice"), legadoCompleto()));
+  const a = db("alice");
+  for (const tipo of TIPOS_MOVIMENTO_CLIENTE) {
+    const dados = novoMovimentoApp({ tipo, valorCentavos: 1999, moedaSimbolo: "€", contraparte: "X", categoriaNome: "Essencial", subcategoriaNome: "Mercado", natureza: "teste" });
+    await assertSucceeds(setDoc(doc(a, "usuarios/alice/movimentos/site-" + tipo), { ...dados, criadoEm: serverTimestamp() }));
+  }
+  const dadosBR = novoMovimentoApp({ tipo: "entrada", valorCentavos: 500, moedaSimbolo: "R$" });
+  await assertSucceeds(setDoc(doc(a, "usuarios/alice/movimentos/site-brl"), { ...dadosBR, criadoEm: serverTimestamp() }));
+  await assertFails(setDoc(doc(db("bob"), "usuarios/alice/movimentos/intruso"), { ...dadosBR, criadoEm: serverTimestamp() }));
 });
 
 test("V2 movimentos: efeitos inconsistentes, float, origem falsa e data de criação forjada são recusados", async () => {

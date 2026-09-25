@@ -11,6 +11,7 @@ export * from "./billing.mjs";
 export * from "./situacao.mjs";
 export * from "./razao.mjs";
 export * from "./contas.mjs";
+export * from "./lancamentos.mjs";
 export * from "./legado/chaves.mjs";
 export * from "./legado/converter.mjs";
 export * from "./legado/validar.mjs";
