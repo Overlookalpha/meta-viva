@@ -1748,6 +1748,9 @@ let estadoCarregadoDoServidor = false;
 // movimento novo. Sem essa marca, tudo continua no documento legado.
 let modoV2Lancamentos = false;
 let movimentosV2 = [];
+// Contas V2: índice (em `contas`) da conta sendo editada; null = criando.
+// Editar só existe no modo V2 (no legado o comportamento fica como antes).
+let contaEmEdicaoIndex = null;
 function lancarV2(tipo, valor, extras){
   if(!modoV2Lancamentos) return;
   if(typeof window.gravarMovimentoV2 === "function"){
@@ -3236,6 +3239,79 @@ document.addEventListener("change", function(e){
   }
 });
 
+// Tela "Nova Conta" em modo criar (padrão) ou editar (só V2).
+function prepararTelaContaParaCriar(){
+  contaEmEdicaoIndex = null;
+  const tela = document.getElementById("telaNovaConta");
+  tela.querySelector("h2").innerText = "➕ Nova Conta";
+  document.getElementById("botaoSalvarConta").innerText = "Salvar Conta";
+  const repetir = document.getElementById("repetirMeses");
+  repetir.style.display = "";
+  if(repetir.previousElementSibling) repetir.previousElementSibling.style.display = "";
+  repetir.value = "1";
+  tela.querySelectorAll('input[name="tipoPagamentoConta"][value="upload"]').forEach(function(r){ r.parentElement.style.display = ""; });
+}
+
+function editarConta(index){
+  const conta = contas[index];
+  if(!modoV2Lancamentos || !conta || conta.paga) return;
+  abrirTelaNovaConta();
+  contaEmEdicaoIndex = index;
+  const tela = document.getElementById("telaNovaConta");
+  tela.querySelector("h2").innerText = "✏️ Editar Conta";
+  document.getElementById("botaoSalvarConta").innerText = "Salvar alterações";
+  const repetir = document.getElementById("repetirMeses");
+  repetir.style.display = "none";
+  if(repetir.previousElementSibling) repetir.previousElementSibling.style.display = "none";
+  // anexo não muda na edição (fica como está)
+  tela.querySelectorAll('input[name="tipoPagamentoConta"][value="upload"]').forEach(function(r){ r.parentElement.style.display = "none"; });
+
+  document.getElementById("nomeContaInput").value = conta.nome;
+  document.getElementById("valorContaInput").value = conta.valor;
+  document.getElementById("vencimentoContaInput").value = conta.vencimento;
+  const tipo = conta.tipoPagamento === "debito_automatico" ? "debito_automatico" : "manual";
+  const radio = tela.querySelector('input[name="tipoPagamentoConta"][value="' + tipo + '"]');
+  if(radio) radio.checked = true;
+  alternarTipoAnexoConta();
+
+  const indexCat = categorias.findIndex(function(c){ return c.nome === conta.categoria; });
+  if(indexCat >= 0){
+    document.getElementById("selectCategoriaConta").value = String(indexCat);
+    atualizarSubcategoriasConta();
+    const indexSub = categorias[indexCat].subcategorias.findIndex(function(sc){ return sc.nome === conta.subcategoria; });
+    if(indexSub >= 0) document.getElementById("selectSubcategoriaConta").value = String(indexSub);
+  }
+}
+
+async function salvarEdicaoConta(){
+  const conta = contas[contaEmEdicaoIndex];
+  const nome = document.getElementById("nomeContaInput").value.trim();
+  const valor = parseFloat(document.getElementById("valorContaInput").value);
+  const vencimento = document.getElementById("vencimentoContaInput").value;
+  const indexCategoria = document.getElementById("selectCategoriaConta").value;
+  const indexSub = document.getElementById("selectSubcategoriaConta").value;
+  if(!conta || !nome || isNaN(valor) || valor <= 0 || !vencimento){
+    alert("Preencha todos os campos corretamente.");
+    return;
+  }
+  const categoria = categorias[indexCategoria];
+  const sub = categoria ? categoria.subcategorias[indexSub] : null;
+  const tipoSelecionado = document.querySelector('input[name="tipoPagamentoConta"]:checked');
+  const ok = await window.editarContaV2(conta, {
+    nome: nome,
+    valor: valor,
+    vencimento: vencimento,
+    categoria: categoria ? categoria.nome : conta.categoria,
+    subcategoria: sub ? sub.nome : conta.subcategoria,
+    tipoPagamento: tipoSelecionado ? tipoSelecionado.value : conta.tipoPagamento
+  });
+  if(!ok) return;
+  contaEmEdicaoIndex = null;
+  atualizarListaContas();
+  atualizarResumoContas();
+  fecharTela("telaNovaConta");
+}
+
 function abrirTelaNovaConta(){
 
   if(categorias.length === 0){
@@ -3244,6 +3320,7 @@ function abrirTelaNovaConta(){
   }
 
   abrirTela("telaNovaConta");
+  prepararTelaContaParaCriar();
 
   const arquivoInput = document.getElementById("arquivoContaInput");
   const nomeArquivo = document.getElementById("nomeArquivoConta");
@@ -4451,6 +4528,11 @@ div.innerHTML =
       "style='background:#229ED9;border:none;padding:6px 10px;border-radius:6px;color:white;'>" +
       "📎 Visualizar conta</button><br><br>"
     : "") +
+  (modoV2Lancamentos
+    ? "<button onclick='editarConta(" + index + ")' " +
+      "style='background:rgba(255,255,255,0.18);border:none;padding:6px 10px;border-radius:6px;color:white;'>" +
+      "✏️ Editar</button><br><br>"
+    : "") +
   "<button onclick='pagarConta(" + index + ")' " +
 "style='background:var(--cor-destaque);border:none;padding:6px 10px;border-radius:6px;color:white;'>" +
 "✓ Marcar como Paga</button>" +
@@ -4564,7 +4646,7 @@ function renderizarContasPagas(container){
 }
 async function salvarNovaConta(){
 
-  console.log("Repetir meses:", document.getElementById("repetirMeses").value);
+  if(contaEmEdicaoIndex !== null) return salvarEdicaoConta();
 
   const nome = document.getElementById("nomeContaInput").value;
   const valor = parseFloat(document.getElementById("valorContaInput").value);
@@ -4628,7 +4710,20 @@ async function salvarNovaConta(){
     }
   }
 
-  for(let i = 0; i < repetirMeses; i++){
+  // V2: grava as contas na estrutura nova (usuarios/{uid}/contas)
+  if(modoV2Lancamentos){
+    if(valor <= 0){
+      alert("Informe um valor maior que zero.");
+      return;
+    }
+    const criadas = await window.criarContasV2({
+      nome: nome, valor: valor, vencimento: vencimento, repetirMeses: repetirMeses,
+      categoria: nomeCategoria, subcategoria: nomeSubcategoria, tipoPagamento: tipoPagamento, anexo: anexo
+    });
+    if(!criadas) return;
+  }
+
+  for(let i = 0; i < (modoV2Lancamentos ? 0 : repetirMeses); i++){
 
     const dataBase = new Date(vencimento);
     dataBase.setMonth(dataBase.getMonth() + i);
@@ -4679,7 +4774,8 @@ async function salvarNovaConta(){
     return;
   }
 
-  lancarV2("conta_paga", conta.valor, { descricao: conta.nome, categoriaNome: conta.categoria || "Contas", subcategoriaNome: conta.subcategoria || conta.nome });
+  // V2: movimento "conta_paga" + conta marcada como paga, na mesma escrita.
+  if(modoV2Lancamentos) window.pagarContaV2(conta);
   // 💸 Baixa do saldo
   saldo -= conta.valor;
   saidasTotal += conta.valor;
@@ -4758,6 +4854,14 @@ if(sistema10Ativo){
 
   function excluirConta(index){
   console.log("Excluir index:", index);
+
+  if(modoV2Lancamentos){
+    // V2 não apaga: a conta vira "cancelada" e sai da lista.
+    if(confirm("Tem certeza que deseja excluir esta conta?")){
+      window.cancelarContaV2(contas[index]);
+    }
+    return;
+  }
 
   if(confirm("Tem certeza que deseja excluir esta conta?")){
     const anexoRemovido = contas[index] ? contas[index].anexo : null;
@@ -5368,6 +5472,7 @@ function verificarEvolucaoPerfil(){
   contas.forEach(conta => {
 
     if(conta.paga) return;
+    const avisosAntes = JSON.stringify(conta.alertas);
 
     const vencimento = new Date(conta.vencimento);
     const diffTime = vencimento - hoje;
@@ -5411,6 +5516,12 @@ function verificarEvolucaoPerfil(){
         "❌ A conta " + conta.nome + " está vencida!"
       );
       conta.alertas.vencida = true;
+    }
+
+    // V2: guarda na própria conta os avisos já mostrados (no legado isso ia
+    // junto com o array de contas no salvarEstadoCompleto).
+    if(modoV2Lancamentos && conta.idV2 && JSON.stringify(conta.alertas) !== avisosAntes && window.salvarAvisosContaV2){
+      window.salvarAvisosContaV2(conta);
     }
 
   });
@@ -5817,6 +5928,7 @@ import {
   getDoc,
   getDocs,
   collection,
+  writeBatch,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -5826,6 +5938,12 @@ import {
   visaoLegadaDosMovimentos,
   centavosDoValorDigitado
 } from "./packages/core/src/lancamentos.mjs";
+import {
+  novaContaApp,
+  contaV2ParaVisaoLegada,
+  contaV2Visivel,
+  vencimentosRecorrentes
+} from "./packages/core/src/contas.mjs";
 
 import {
   getStorage,
@@ -5991,6 +6109,7 @@ async function salvarEstadoCompleto(){
       delete campos.entradas;
       delete campos.saidas;
       delete campos.reservaHistorico;
+      delete campos.contas;
     }
 
     await updateDoc(doc(db, "usuarios", user.uid), campos);
@@ -6050,6 +6169,144 @@ async function gravarMovimentoV2(tipo, valor, extras){
   atualizarTelaFinanceiraV2();
 }
 window.gravarMovimentoV2 = gravarMovimentoV2;
+
+// ---------- V2: contas a pagar (usuarios/{uid}/contas) ----------
+// Em memória, as contas ficam no formato das telas antigas (+ idV2), para
+// lista, resumo, diagnóstico e avisos continuarem iguais.
+
+async function carregarContasV2(uid){
+  const snap = await getDocs(collection(db, "usuarios", uid, "contas"));
+  return snap.docs
+    .filter((d) => contaV2Visivel(d.data()))
+    .map((d) => contaV2ParaVisaoLegada(d.id, d.data()));
+}
+
+function atualizarTelaContasV2(){
+  atualizarListaContas();
+  atualizarResumoContas();
+  diagnosticoHome();
+}
+
+async function criarContasV2({ nome, valor, vencimento, repetirMeses, categoria, subcategoria, tipoPagamento, anexo }){
+  const user = auth.currentUser;
+  if(!user) return false;
+  try{
+    const total = Math.max(1, Math.min(120, repetirMeses || 1));
+    const datas = vencimentosRecorrentes(vencimento, total);
+    const lote = writeBatch(db);
+    const novas = datas.map((dataVenc, i) => {
+      const ref = doc(collection(db, "usuarios", user.uid, "contas"));
+      const dados = novaContaApp({
+        nome, valorCentavos: centavosDoValorDigitado(valor), moedaSimbolo: moedaUsuario, vencimento: dataVenc,
+        categoriaNome: categoria, subcategoriaNome: subcategoria, tipoPagamento, anexo,
+        parcela: i + 1, totalParcelas: total
+      });
+      lote.set(ref, { ...dados, criadoEm: serverTimestamp() });
+      return contaV2ParaVisaoLegada(ref.id, dados);
+    });
+    await lote.commit();
+    contas.push(...novas);
+    return true;
+  } catch(error){
+    console.log("Erro ao criar conta V2:", error);
+    alert("Não foi possível salvar a conta. Nada foi gravado — tente novamente.");
+    return false;
+  }
+}
+
+async function editarContaV2(conta, campos){
+  const user = auth.currentUser;
+  if(!user || !conta || !conta.idV2) return false;
+  const mudouVencimento = campos.vencimento !== conta.vencimento;
+  const alteracoes = {
+    nome: campos.nome,
+    valorCentavos: centavosDoValorDigitado(campos.valor),
+    vencimento: campos.vencimento,
+    categoriaNome: campos.categoria ?? null,
+    subcategoriaNome: campos.subcategoria ?? null,
+    tipoPagamento: campos.tipoPagamento || null,
+    atualizadoEm: serverTimestamp()
+  };
+  // novo vencimento = avisos de vencimento recomeçam
+  if(mudouVencimento) alteracoes.avisosApp = { d3: false, d2: false, d1: false, hoje: false, vencida: false };
+  try{
+    await updateDoc(doc(db, "usuarios", user.uid, "contas", conta.idV2), alteracoes);
+    conta.nome = campos.nome;
+    conta.valor = alteracoes.valorCentavos / 100;
+    conta.vencimento = campos.vencimento;
+    conta.categoria = campos.categoria;
+    conta.subcategoria = campos.subcategoria;
+    conta.tipoPagamento = campos.tipoPagamento;
+    if(mudouVencimento) conta.alertas = { ...alteracoes.avisosApp };
+    return true;
+  } catch(error){
+    console.log("Erro ao editar conta V2:", error);
+    alert("Não foi possível salvar as alterações. Nada foi alterado — tente novamente.");
+    return false;
+  }
+}
+
+// O pagamento grava o movimento "conta_paga" (razão) e marca a conta como
+// paga NA MESMA escrita: ou os dois acontecem, ou nenhum.
+async function pagarContaV2(conta){
+  const user = auth.currentUser;
+  if(!user || !conta || !conta.idV2) return;
+  try{
+    const refMov = doc(collection(db, "usuarios", user.uid, "movimentos"));
+    const dadosMov = novoMovimentoApp({
+      tipo: "conta_paga", valorCentavos: centavosDoValorDigitado(conta.valor), moedaSimbolo: moedaUsuario,
+      descricao: conta.nome, categoriaNome: conta.categoria || "Contas", subcategoriaNome: conta.subcategoria || conta.nome,
+      contaId: conta.idV2
+    });
+    const lote = writeBatch(db);
+    lote.set(refMov, { ...dadosMov, criadoEm: serverTimestamp() });
+    lote.update(doc(db, "usuarios", user.uid, "contas", conta.idV2), {
+      status: "paga", pagaEm: serverTimestamp(), movimentoPagamentoId: refMov.id, atualizadoEm: serverTimestamp()
+    });
+    await lote.commit();
+    movimentosV2.push({ id: refMov.id, dados: { ...dadosMov, criadoEm: new Date() } });
+    conta.paga = true;
+    conta.pagaEm = new Date().toISOString();
+  } catch(error){
+    console.log("Erro ao pagar conta V2:", error);
+    conta.paga = false;
+    conta.pagaEm = null;
+    alert("Não foi possível registrar o pagamento. Nada foi alterado — tente novamente.");
+  }
+  aplicarMovimentosV2();
+  atualizarTelaFinanceiraV2();
+  atualizarTelaContasV2();
+}
+
+async function cancelarContaV2(conta){
+  const user = auth.currentUser;
+  if(!user || !conta || !conta.idV2) return;
+  try{
+    await updateDoc(doc(db, "usuarios", user.uid, "contas", conta.idV2), { status: "cancelada", atualizadoEm: serverTimestamp() });
+    const i = contas.indexOf(conta);
+    if(i >= 0) contas.splice(i, 1);
+  } catch(error){
+    console.log("Erro ao excluir conta V2:", error);
+    alert("Não foi possível excluir a conta. Tente novamente.");
+  }
+  atualizarTelaContasV2();
+}
+
+async function salvarAvisosContaV2(conta){
+  const user = auth.currentUser;
+  if(!user || !conta || !conta.idV2) return;
+  try{
+    await updateDoc(doc(db, "usuarios", user.uid, "contas", conta.idV2), { avisosApp: { ...conta.alertas }, atualizadoEm: serverTimestamp() });
+  } catch(error){
+    console.log("Erro ao guardar avisos da conta V2:", error);
+  }
+}
+
+window.criarContasV2 = criarContasV2;
+window.editarContaV2 = editarContaV2;
+window.pagarContaV2 = pagarContaV2;
+window.cancelarContaV2 = cancelarContaV2;
+window.salvarAvisosContaV2 = salvarAvisosContaV2;
 
 // Lê a marca de ativação. Com as regras atuais de produção a leitura é
 // negada -> null -> legado (comportamento de hoje).
@@ -6301,6 +6558,7 @@ onAuthStateChanged(auth, async (user) => {
       try{
         const snapMov = await getDocs(collection(db, "usuarios", user.uid, "movimentos"));
         movimentosV2 = snapMov.docs.map((d) => ({ id: d.id, dados: d.data() }));
+        contas = await carregarContasV2(user.uid);
         modoV2Lancamentos = true;
         aplicarMovimentosV2();
       } catch(error){

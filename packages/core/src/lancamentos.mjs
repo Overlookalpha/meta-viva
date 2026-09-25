@@ -37,6 +37,7 @@ export function novoMovimentoApp({
   categoriaNome = null,
   subcategoriaNome = null,
   natureza = null,
+  contaId = null,
   origem = "app_web",
 }) {
   const { moeda, fuso } = moedaEFusoDoSimbolo(moedaSimbolo);
@@ -58,6 +59,7 @@ export function novoMovimentoApp({
     categoriaNome,
     subcategoriaNome,
     natureza,
+    ...(contaId ? { contaId } : {}),
     anulado: false,
     origem: { tipo: origem },
   };

@@ -21,6 +21,13 @@ class DocFalso:
         self.id = caminho.split("/")[-1]
         self.reference = self
 
+    @property
+    def exists(self):
+        return self.caminho in self.banco.docs
+
+    def get(self):
+        return self
+
     def to_dict(self):
         return copy.deepcopy(self.banco.docs.get(self.caminho))
 
@@ -144,6 +151,24 @@ class TestExecucao(unittest.TestCase):
         tg.avisar_contas_a_vencer(banco, enviar=lambda chat, texto: enviados.append(texto) or True, agora=AGORA)
         self.assertEqual(enviados, [])
         self.assertEqual(banco.escritas, [])
+
+    def test_usuario_v2_ativo_usa_contas_v2(self):
+        # legado congelado: conta que já foi paga no V2 continua "pendente" lá
+        legado = usuario([{"nome": "Luz", "vencimento": "2026-09-24", "valor": 30}])
+        banco = BancoFalso({
+            "usuarios/ana": legado,
+            "migracaoV2/ana": {"fase": "v2_ativo"},
+            "usuarios/ana/contas/c1": {"nome": "Luz", "valorCentavos": 3000, "vencimento": "2026-09-24", "status": "paga"},
+            "usuarios/ana/contas/c2": {"nome": "Água", "valorCentavos": 1250, "vencimento": "2026-09-27", "status": "pendente"},
+            "usuarios/ana/contas/c3": {"nome": "Gás", "valorCentavos": 900, "vencimento": "2026-09-24", "status": "cancelada"},
+        })
+        enviados = []
+        tg.avisar_contas_a_vencer(banco, enviar=lambda chat, texto: enviados.append(texto) or True, agora=AGORA)
+        self.assertEqual(len(enviados), 1)
+        self.assertIn("Água", enviados[0])
+        self.assertNotIn("Luz", enviados[0])
+        self.assertNotIn("Gás", enviados[0])
+        self.assertEqual(banco.docs["usuarios/ana"], legado, "documento legado intocado")
 
     def test_envio_real_so_confirma_com_resposta_ok(self):
         os.environ["TELEGRAM_BOT_TOKEN"] = "teste"

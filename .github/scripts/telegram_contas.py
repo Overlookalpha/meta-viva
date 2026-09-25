@@ -104,6 +104,35 @@ def texto_do_aviso(chave, nome, linha_valor, diff_dias):
     return "Conta VENCIDA ha %d dia(s): %s - %s" % (abs(diff_dias), nome_seguro, valor_seguro)
 
 
+def conta_v2_para_bot(dados):
+    """Conta V2 (usuarios/{uid}/contas) -> mesmo formato das contas legadas.
+    Mantém nome/vencimento/valor/categoria iguais aos do legado, então as
+    marcas de aviso já gravadas continuam valendo depois da ativação."""
+    return {
+        "nome": dados.get("nome"),
+        "valor": (dados.get("valorCentavos") or 0) / 100,
+        "vencimento": dados.get("vencimento"),
+        "paga": dados.get("status") == "paga",
+        "categoria": dados.get("categoriaNome"),
+        "subcategoria": dados.get("subcategoriaNome"),
+        "telegramAlertas": dados.get("avisosTelegram") or {},
+    }
+
+
+def conta_v2_visivel(dados):
+    if not dados or dados.get("status") == "cancelada":
+        return False
+    return (dados.get("sincronizacao") or {}).get("presenteNoLegado") is not False
+
+
+def contas_do_usuario(db, doc, dados):
+    """Usuário ativado no V2 -> contas V2; senão, o array do documento legado."""
+    estado = db.collection("migracaoV2").document(doc.id).get()
+    if estado.exists and (estado.to_dict() or {}).get("fase") == "v2_ativo":
+        return [conta_v2_para_bot(c.to_dict() or {}) for c in doc.reference.collection("contas").stream() if conta_v2_visivel(c.to_dict())]
+    return dados.get("contas") or []
+
+
 def planejar_avisos(dados_usuario, marcas, hoje):
     """Decide o que avisar para um usuario.
 
@@ -262,7 +291,7 @@ def avisar_contas_a_vencer(db, enviar=enviar_mensagem, agora=None):
         colecao_marcas = doc.reference.collection("avisosTelegram")
         marcas = {m.id: (m.to_dict() or {}) for m in colecao_marcas.stream()}
         hoje = hoje_no_fuso(fuso_do_usuario(dados.get("moeda", "€")), agora)
-        planos = planejar_avisos(dados, marcas, hoje)
+        planos = planejar_avisos({**dados, "contas": contas_do_usuario(db, doc, dados)}, marcas, hoje)
         if not planos:
             continue
 
