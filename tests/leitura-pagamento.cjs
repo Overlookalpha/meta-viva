@@ -1,0 +1,13 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync('index.html','utf8');
+const start=html.indexOf('function adicionarCampoReconhecido('),end=html.indexOf('function mostrarCamposPagamento(',start);
+const ctx={};vm.createContext(ctx);vm.runInContext(html.slice(start,end),ctx);
+const fiscal='A:503504564*B:999999990*C:PT*D:FT*E:N*O:56.39';
+let c=ctx.extrairDadosPagamento('Subtotal 56,39 €\nQuanto tenho\na pagar?\n59,41 €\nDébito na minha\nconta a partir de:\n9 dez 2026',[fiscal]);
+assert.equal(c.find(x=>x.rotulo==='Total a pagar').valor,'59,41 €');
+assert.equal(c.find(x=>x.rotulo.startsWith('QR fiscal')).grupo,'fiscal');
+assert.equal(c.find(x=>x.rotulo==='Débito a partir de').valor,'9 dez 2026');
+c=ctx.extrairDadosPagamento('Total 56,39 €',[fiscal]);assert.ok(!c.some(x=>x.rotulo==='Total a pagar'));
+c=ctx.extrairDadosPagamento('Total a pagar: R$ 1.234,56\nEntidade: 12345\nReferência: 123 456 789',[]);assert.equal(c.find(x=>x.rotulo==='Total a pagar').valor,'1.234,56 R$');assert.ok(c.some(x=>x.rotulo==='Referência'));
+c=ctx.extrairDadosPagamento('Total a pagar: 10,00 €\nTotal a pagar: 20,00 €',[]);assert.ok(!c.some(x=>x.rotulo==='Total a pagar'));
+console.log('OK: total final, QR fiscal, débito direto, Multibanco, moeda e ambiguidade.');

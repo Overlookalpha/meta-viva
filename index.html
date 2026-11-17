@@ -4069,6 +4069,20 @@ function extrairDadosPagamento(texto, qrCodes){
   let resultado;
 
   qrCodes.forEach(function(codigo){
+    // O QR da AT identifica documentos fiscais, nunca uma instrução de pagamento.
+    if(/^A:\d{9}\*B:/.test(codigo) && /\*D:[A-Z]{2}\*/.test(codigo)){
+      const dados = Object.fromEntries(codigo.split("*").map(function(par){
+        const i = par.indexOf(":"); return [par.slice(0, i), par.slice(i + 1)];
+      }));
+      adicionarCampoReconhecido(campos, "QR fiscal — não serve para pagar", codigo);
+      const campoFiscal = campos[campos.length - 1];
+      if(campoFiscal) campoFiscal.grupo = "fiscal";
+      if(dados.O && /^\d+\.\d{2}$/.test(dados.O)){
+        adicionarCampoReconhecido(campos, "Total do documento fiscal " + (dados.G || ""), dados.O.replace(".", ",") + " €");
+        campos[campos.length - 1].grupo = "fiscal";
+      }
+      return;
+    }
     const ehPix = codigo.includes("BR.GOV.BCB.PIX") || codigo.startsWith("000201");
     adicionarCampoReconhecido(campos, ehPix ? "Pix Copia e Cola" : "Conteúdo do QR Code", codigo);
   });
@@ -4093,10 +4107,34 @@ function extrairDadosPagamento(texto, qrCodes){
     }
   });
 
-  resultado = textoLimpo.match(/(?:valor(?:\s+a\s+pagar)?|total)\s*[:\-]?\s*(?:(R\$|€|EUR)\s*)?([\d.]+[,]\d{2})/i);
-  if(resultado){
-    const moeda = resultado[1] ? resultado[1].toUpperCase().replace("EUR", "€") + " " : "";
-    adicionarCampoReconhecido(campos, "Valor", moeda + resultado[2]);
+  // Priorizar rótulos explícitos de saldo final; não escolher o primeiro subtotal.
+  const dinheiro = "(?:(R\\$|€|EUR)\\s*)?(\\d[\\d. ]*,\\d{2}|\\d+\\.\\d{2})\\s*(€|EUR|R\\$)?";
+  const rotulosTotal = [
+    "quanto\\s+tenho\\s+a\\s+pagar\\s*\\??",
+    "total\\s+a\\s+pagar", "valor\\s+a\\s+pagar",
+    "montante\\s+a\\s+pagar", "total\\s+da\\s+conta",
+    "total\\s+da\\s+fatura", "total\\s+da\\s+factura"
+  ];
+  for(const rotulo of rotulosTotal){
+    const regex = new RegExp(rotulo + "\\s*[:\\-]?\\s*" + dinheiro, "gi");
+    const valores = [];
+    while((resultado = regex.exec(textoLimpo))){
+      const valor = resultado[2].replace(/ /g, "");
+      const moeda = (resultado[1] || resultado[3] || "").replace(/EUR/i, "€");
+      const formatado = valor + (moeda ? " " + moeda : "");
+      if(!valores.includes(formatado)) valores.push(formatado);
+    }
+    if(valores.length === 1){ adicionarCampoReconhecido(campos, "Total a pagar", valores[0]); break; }
+    if(valores.length > 1){ adicionarCampoReconhecido(campos, "Total a confirmar no original", "Foram encontrados totais diferentes; não foi escolhido um valor automaticamente."); break; }
+  }
+  if(!campos.some(function(c){ return c.rotulo.startsWith("Total a"); })){
+    adicionarCampoReconhecido(campos, "Total a confirmar no original", "Não foi identificado um total final explícito. Os valores dos QR fiscais não confirmam o montante a pagar.");
+  }
+  if(/d[eé]bito\s+(?:direto|directo|na\s+minha\s+conta)/i.test(textoLimpo)){
+    adicionarCampoReconhecido(campos, "Forma de pagamento", "Débito direto — o IBAN do titular não é um destinatário para transferência.");
+    for(let i = campos.length - 1; i >= 0; i--) if(campos[i].rotulo === "IBAN") campos.splice(i, 1);
+    resultado = textoLimpo.match(/d[eé]bito\s+na\s+minha\s+conta\s+a\s+partir\s+de\s*[:\-]?\s*(\d{1,2}\s+[a-zç]+\s+(?:de\s+)?\d{4})/i);
+    if(resultado) adicionarCampoReconhecido(campos, "Débito a partir de", resultado[1]);
   }
 
   resultado = textoLimpo.match(/(?:vencimento|data\s+de\s+vencimento|vence\s+em)\s*[:\-]?\s*(\d{2}[\/.-]\d{2}[\/.-]\d{2,4})/i);
@@ -4121,7 +4159,22 @@ function mostrarCamposPagamento(campos){
   aviso.style.cssText = "font-size:13px;color:#ffd166;margin:4px 0 10px;";
   container.appendChild(aviso);
 
-  campos.forEach(function(campo){
+  let grupoAtual = "";
+  campos.slice().sort(function(a,b){ return Number(a.grupo === "fiscal") - Number(b.grupo === "fiscal"); }).forEach(function(campo){
+    const grupo = campo.grupo === "fiscal" ? "Documentos fiscais — não utilizar para pagar" : "Dados de pagamento e total da conta";
+    if(grupo !== grupoAtual){
+      const cabecalho = document.createElement("h3");
+      cabecalho.innerText = grupo;
+      container.appendChild(cabecalho);
+      grupoAtual = grupo;
+    }
+    const grupo = campo.grupo === "fiscal" ? "Documentos fiscais — não são instruções de pagamento" : "Dados de pagamento e total da conta";
+    if(grupo !== grupoAtual){
+      const cabecalho = document.createElement("h3");
+      cabecalho.innerText = grupo;
+      container.appendChild(cabecalho);
+      grupoAtual = grupo;
+    }
     const card = document.createElement("div");
     card.style.cssText = "background:rgba(255,255,255,0.1);padding:12px;border-radius:9px;margin-bottom:9px;";
 
@@ -4194,6 +4247,10 @@ async function prepararPaginasDaConta(conta, urlArquivo){
     canvas.width = Math.round(viewport.width);
     canvas.height = Math.round(viewport.height);
     await pagina.render({ canvasContext: canvas.getContext("2d"), viewport: viewport }).promise;
+    try{
+      const conteudo = await pagina.getTextContent();
+      canvas.textoOriginalConta = conteudo.items.map(function(item){ return item.str + (item.hasEOL ? "\n" : " "); }).join("");
+    } catch(erroTexto){ canvas.textoOriginalConta = ""; }
     paginas.push(canvas);
   }
 
@@ -4228,9 +4285,13 @@ async function lerDadosDaConta(){
       const qr = lerQrDoCanvas(paginas[i]);
       if(qr && !qrCodes.includes(qr)) qrCodes.push(qr);
 
-      if(typeof Tesseract === "undefined") throw new Error("Leitor de texto indisponível.");
-      const resultadoOcr = await Tesseract.recognize(paginas[i], "por");
-      textoCompleto += "\n" + (resultadoOcr.data.text || "");
+      if((paginas[i].textoOriginalConta || "").trim().length > 40){
+        textoCompleto += "\n" + paginas[i].textoOriginalConta;
+      } else {
+        if(typeof Tesseract === "undefined") throw new Error("Leitor de texto indisponível.");
+        const resultadoOcr = await Tesseract.recognize(paginas[i], "por");
+        textoCompleto += "\n" + (resultadoOcr.data.text || "");
+      }
     }
 
     const campos = extrairDadosPagamento(textoCompleto, qrCodes);
