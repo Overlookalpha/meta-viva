@@ -4168,13 +4168,6 @@ function mostrarCamposPagamento(campos){
       container.appendChild(cabecalho);
       grupoAtual = grupo;
     }
-    const grupo = campo.grupo === "fiscal" ? "Documentos fiscais — não são instruções de pagamento" : "Dados de pagamento e total da conta";
-    if(grupo !== grupoAtual){
-      const cabecalho = document.createElement("h3");
-      cabecalho.innerText = grupo;
-      container.appendChild(cabecalho);
-      grupoAtual = grupo;
-    }
     const card = document.createElement("div");
     card.style.cssText = "background:rgba(255,255,255,0.1);padding:12px;border-radius:9px;margin-bottom:9px;";
 
