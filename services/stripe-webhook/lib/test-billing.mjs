@@ -16,11 +16,13 @@ const id=value=>typeof value==='string'?value:value?.id;
 export function subscriptionId(event){const x=event.data?.object||{};return event.type.startsWith('customer.subscription.')?x.id:id(x.subscription)||id(x.parent?.subscription_details?.subscription);}
 export function accessSnapshot(sub,now=Date.now()){
  if(sub.livemode!==false)throw Error('Assinatura fora do modo teste');
- const item=sub.items?.data?.[0],end=Number(sub.current_period_end??item?.current_period_end??0)*1000;
+ const item=sub.items?.data?.[0],periodEnd=Number(sub.current_period_end??item?.current_period_end??0)*1000;
+ const cancelAt=Number(sub.cancel_at||0)*1000;
+ const end=cancelAt>0?Math.min(periodEnd,cancelAt):periodEnd;
  const paid=sub.latest_invoice?.paid===true||sub.latest_invoice?.status==='paid';
  const active=sub.status==='active'&&paid&&end>now;
  const trial=sub.status==='trialing'&&Number(sub.trial_end)*1000>now;
- return {stripeCriadoEm:Number(sub.created||0),ativa:active||trial,status:String(sub.status||'desconhecido'),stripeCustomerId:id(sub.customer),stripeSubscriptionId:sub.id,periodoAtualFim:new Date(end||0),cancelarNoFimDoPeriodo:!!sub.cancel_at_period_end,precoId:item?.price?.id||null,livemode:false};
+ return {stripeCriadoEm:Number(sub.created||0),ativa:active||trial,status:String(sub.status||'desconhecido'),stripeCustomerId:id(sub.customer),stripeSubscriptionId:sub.id,periodoAtualFim:new Date(end||0),cancelarNoFimDoPeriodo:!!sub.cancel_at_period_end||cancelAt>0,precoId:item?.price?.id||null,livemode:false};
 }
 export async function resolveSubscription(event,stripe){
  if(event.livemode!==false)throw Error('Evento LIVE ou sem modo explícito recusado');
