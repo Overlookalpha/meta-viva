@@ -48,6 +48,7 @@ export async function applyEvent(event,{fs,stripe,testAllowed=tester,now=()=>Dat
   // UID/customer mapping is created only by authenticated checkout, never by event metadata.
   if(!uid||!testAllowed(uid))return {escritas:[],estado:'ignorado_sem_vinculo'};
   const current=await tx.ler(COLLECTIONS.subscriptions+'/'+uid);
+  if(current?.stripeCustomerId&&current.stripeCustomerId!==cid)return {escritas:[],estado:'ignorado_outro_cliente'};
   if(current?.stripeSubscriptionId&&current.stripeSubscriptionId!==sub.id&&current.ativa)return {escritas:[],estado:'ignorado_outra_assinatura'};
   if(current&&Number(current.ultimoEventoCriadoEm)>event.created)return {escritas:[],estado:'ignorado_antigo'};
   return {estado:'processado',escritas:[{caminho:COLLECTIONS.subscriptions+'/'+uid,mesclar:true,campos:{...snapshot,uid,ultimoEventoId:event.id,ultimoEventoCriadoEm:event.created,atualizadoEm:new Date(now())}},{caminho:COLLECTIONS.events+'/'+event.id,exigirInexistente:true,campos:{tipo:event.type,uid,criadoNoStripeEm:event.created,livemode:false,processadoEm:new Date(now())}}]};

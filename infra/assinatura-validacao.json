@@ -2,7 +2,7 @@
   "date": "2026-12-09",
   "live_enabled": false,
   "deployed_backend": "https://mv-webhook-isaias-2026.netlify.app",
-  "deployed_backend_id": "6b195a7a69fa98e591e73b8b",
+  "deployed_backend_id": "6b195d6fb37c83de9f037e2a",
   "rollback_backend_id": "6ab55f2dcd7f2eb7396533ea",
   "rules_project": "meta-viva",
   "existing_user_documents_modified": false,
@@ -12,7 +12,7 @@
     "stripeTesteEventos"
   ],
   "sandbox_pending": [],
-  "new_tests_passed": 18,
+  "new_tests_passed": 21,
   "sandbox_executed": {
     "test_uid": "KCxx32twBwT7aY1vvYaw0QAF2W83",
     "customer": "cus_VmJfo5uwDrmCHX",
@@ -52,5 +52,21 @@
     "origem exata do Meta Viva permitida",
     "webhook sem assinatura rejeitado (400)",
     "regras de campos e acesso publicadas"
+  ],
+  "brl_option": {
+    "amount": "39.99 BRL/month",
+    "test_price": "price_1UklHiRhmaxTBnGvQ3UKml7S",
+    "hosted_checkout_verified": true,
+    "checkout_test_id": "cs_test_a0MK8BnToffIQ2xVHqcH7EWEN9WQQIOetwO7sU0MBYYfC7QR0isw1T5PHU",
+    "payment_submitted": false,
+    "public_choice": "EUR 7.99/month or BRL 39.99/month; live checkout disabled"
+  },
+  "live_pending": [
+    "Stripe production status Suspenso: identity verification overdue",
+    "Stripe production: business verification document overdue",
+    "Implement and review isolated LIVE checkout/webhook/entitlements; current active handlers reject every LIVE key/event",
+    "Create or validate LIVE prices EUR and BRL; configure LIVE secrets and webhook privately only after authorization",
+    "Review customer terms, recurring price/cancellation and fiscal invoicing configuration before launch",
+    "Explicit user authorization for final activation; no activation in this task"
   ]
 }

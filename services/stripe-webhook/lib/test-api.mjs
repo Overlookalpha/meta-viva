@@ -38,17 +38,22 @@ export function createTestAPI({action,env,fs,keys=criarProvedorDeChaves(),stripe
     if(!/^https:\/\/billing\.stripe\.com\//.test(session.url||''))throw Error('Link inválido');return respond(req,200,{url:session.url,testMode:true});
    }
    if(action!=='checkout')return respond(req,404,{erro:'rota_invalida'});
+   let input;try{input=await req.json();}catch{return respond(req,400,{erro:'moeda_invalida'});}
+   const currency=input?.currency??'eur';if(!['eur','brl'].includes(currency))return respond(req,400,{erro:'moeda_invalida'});
    if(state?.ativa)return respond(req,409,{erro:'assinatura_ja_ativa'});
-   const priceId=env('STRIPE_PRICE_ID');if(!/^price_[A-Za-z0-9]+$/.test(priceId||''))throw Error('Preço de teste ausente');
-   const price=await stripe('/prices/'+priceId);if(price.livemode!==false||price.type!=='recurring'||!price.active||price.unit_amount<=0)throw Error('Preço inválido');
-   const customer=await stripe('/customers',{method:'POST',body:formularioStripe({metadata:{uid:user.uid,app:'meta-viva-teste'}}),idempotency:idem('customer:'+user.uid)});
+   const priceId=env(currency==='brl'?'STRIPE_PRICE_ID_BRL':'STRIPE_PRICE_ID');if(!/^price_[A-Za-z0-9]+$/.test(priceId||''))throw Error('Preço de teste ausente');
+   const price=await stripe('/prices/'+priceId);if(price.livemode!==false||price.type!=='recurring'||!price.active||price.unit_amount<=0||price.currency!==currency)throw Error('Preço inválido');
+   if(state?.pendingCheckoutId){const pending=await stripe('/checkout/sessions/'+encodeURIComponent(state.pendingCheckoutId));if(pending.status==='open'&&pending.expires_at*1000>now()){
+    if((state.pendingCurrency||'eur')===currency&&/^https:\/\/checkout\.stripe\.com\//.test(pending.url||''))return respond(req,200,{url:pending.url,testMode:true});
+    await stripe('/checkout/sessions/'+encodeURIComponent(state.pendingCheckoutId)+'/expire',{method:'POST'});
+   }}
+   const customer=await stripe('/customers',{method:'POST',body:formularioStripe({metadata:{uid:user.uid,app:'meta-viva-teste'}}),idempotency:idem('customer:'+user.uid+':'+currency)});
    if(customer.livemode!==false||!/^cus_[A-Za-z0-9]+$/.test(customer.id||''))throw Error('Cliente inválido');
    await database.emTransacao(async tx=>{const map=await tx.ler(COLLECTIONS.customers+'/'+customer.id);if(map&&map.uid!==user.uid)throw Error('Cliente divergente');return {escritas:[{caminho:COLLECTIONS.customers+'/'+customer.id,mesclar:true,campos:{uid:user.uid,livemode:false}}]};});
-   await database.emTransacao(async tx=>{const current=await tx.ler(path);if(current?.stripeCustomerId&&current.stripeCustomerId!==customer.id)throw Error('Cliente divergente');return {escritas:[{caminho:path,mesclar:true,campos:{uid:user.uid,stripeCustomerId:customer.id,livemode:false}}]};});
-   if(state?.pendingCheckoutId){const pending=await stripe('/checkout/sessions/'+encodeURIComponent(state.pendingCheckoutId));if(pending.status==='open'&&pending.expires_at*1000>now()&&/^https:\/\/checkout\.stripe\.com\//.test(pending.url||''))return respond(req,200,{url:pending.url,testMode:true});}
-   const session=await stripe('/checkout/sessions',{method:'POST',idempotency:idem('checkout:'+user.uid+':'+Math.floor(now()/1800000)),body:formularioStripe({mode:'subscription',customer:customer.id,line_items:[{price:priceId,quantity:1}],client_reference_id:user.uid,metadata:{uid:user.uid},subscription_data:{metadata:{uid:user.uid}},success_url:app+'?assinatura=sucesso',cancel_url:app+'?assinatura=cancelada'})});
+   await database.emTransacao(async tx=>{const current=await tx.ler(path);if(current?.ativa)throw Error('Assinatura já ativa');return {escritas:[{caminho:path,mesclar:true,campos:{uid:user.uid,stripeCustomerId:customer.id,livemode:false,...(current?.stripeCustomerId!==customer.id?{ativa:false,status:'aguardando',stripeSubscriptionId:null,stripeCriadoEm:0,ultimoEventoCriadoEm:0,periodoAtualFim:new Date(0),cancelarNoFimDoPeriodo:false}: {})}}]};});
+   const session=await stripe('/checkout/sessions',{method:'POST',idempotency:idem('checkout:'+user.uid+':'+priceId+':'+Math.floor(now()/1800000)),body:formularioStripe({mode:'subscription',customer:customer.id,line_items:[{price:priceId,quantity:1}],client_reference_id:user.uid,metadata:{uid:user.uid},subscription_data:{metadata:{uid:user.uid}},success_url:app+'?assinatura=sucesso',cancel_url:app+'?assinatura=cancelada'})});
    if(session.livemode!==false||!/^https:\/\/checkout\.stripe\.com\//.test(session.url||''))throw Error('Checkout inválido');
-   await database.emTransacao(async tx=>{await tx.ler(path);return {escritas:[{caminho:path,mesclar:true,campos:{pendingCheckoutId:session.id}}]};});
+   await database.emTransacao(async tx=>{await tx.ler(path);return {escritas:[{caminho:path,mesclar:true,campos:{pendingCheckoutId:session.id,pendingCurrency:currency}}]};});
    return respond(req,200,{url:session.url,testMode:true});
   }catch{console.error('[stripe-teste] Consulta ou criação não concluída.');return respond(req,503,{erro:'assinatura_teste_indisponivel',testMode:true});}
  };

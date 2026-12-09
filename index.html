@@ -519,6 +519,11 @@ independente de rolagem ou de qual tela do app esta aberta. -->
     é só assinar o plano mensal.
   </p>
 
+  <label for="moedaAssinatura" style="display:block;margin-top:20px;">Plano mensal</label>
+  <select id="moedaAssinatura" style="min-height:44px;max-width:100%;padding:10px;">
+    <option value="eur">Euro — 7,99 €/mês</option>
+    <option value="brl">Real — R$ 39,99/mês</option>
+  </select>
   <button id="assinarStripeSeguro" disabled class="primary" style="margin-top:24px;" onclick="iniciarAssinatura()">
     Verificar assinatura de teste
   </button>
@@ -6495,10 +6500,7 @@ if(inputFundoPersonalizadoEl){
 window.escolherFotoFundo = escolherFotoFundo;
 window.aplicarFundoPersonalizado = aplicarFundoPersonalizado;
 
-// Link de pagamento do Stripe (assinatura mensal do Meta Viva - EUR/BRL).
-// Quando o pagamento e aprovado, o webhook do Stripe (Netlify Function)
-// grava assinaturaAtiva: true no documento do usuario em "usuarios/<uid>"
-// no Firestore automaticamente, usando o client_reference_id abaixo.
+// Checkout autenticado; preço/moeda validados no servidor. Somente testes.
 async function iniciarAssinatura(){
  if(!window.metaVivaBilling){alert('Aguarde a verificação da assinatura.');return;}
  await window.metaVivaBilling.checkout();
