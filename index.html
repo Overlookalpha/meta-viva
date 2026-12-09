@@ -6366,7 +6366,7 @@ async function criarContaIsaCred(){
       status: "ativo",
       isaCoins: 0,
       origem: "meta-viva",
-      criadoEm: serverTimestamp()
+      criadoEm: new Date()
     });
 
     await signOut(authIsaCred);
