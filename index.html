@@ -5712,7 +5712,8 @@ import {
   doc,
   setDoc,
   updateDoc,
-  getDoc
+  getDoc,
+  serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -6018,7 +6019,7 @@ async function createAccount(){
     await setDoc(doc(db, "usuarios", user.uid), {
       nome: name || "Usuário",
       email: email,
-      criadoEm: new Date()
+      criadoEm: serverTimestamp()
     });
 
     alert("Conta criada com sucesso!");
@@ -6365,7 +6366,7 @@ async function criarContaIsaCred(){
       status: "ativo",
       isaCoins: 0,
       origem: "meta-viva",
-      criadoEm: new Date()
+      criadoEm: serverTimestamp()
     });
 
     await signOut(authIsaCred);

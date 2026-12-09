@@ -1,0 +1,23 @@
+{
+  "firestore": {
+    "rules": "infra/firestore-assinatura.rules"
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8087
+    },
+    "ui": {
+      "enabled": false
+    },
+    "singleProjectMode": true,
+    "hub": {
+      "host": "127.0.0.1",
+      "port": 4419
+    },
+    "logging": {
+      "host": "127.0.0.1",
+      "port": 4519
+    }
+  }
+}

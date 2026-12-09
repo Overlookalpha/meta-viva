@@ -1,0 +1,18 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function dono(uid){return request.auth != null && request.auth.uid == uid;}
+  function protegidos(){return ['assinaturaAtiva','stripeCustomerId','stripeSubscriptionId','assinatura','premium','plano','criadoEm','email','v2_ativo','telegramChatId','telegramConectadoEm'];}
+  match /usuarios/{uid} {
+   allow read: if dono(uid);
+   allow create: if dono(uid)
+    && !request.resource.data.keys().hasAny(['assinaturaAtiva','stripeCustomerId','stripeSubscriptionId','assinatura','premium','plano','v2_ativo','telegramChatId','telegramConectadoEm'])
+    && request.resource.data.criadoEm == request.time
+    && request.resource.data.email == request.auth.token.email;
+   allow update: if dono(uid) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(protegidos());
+   allow delete: if false;
+  }
+  match /stripeTesteAssinaturas/{uid} {allow read: if dono(uid);allow write: if false;}
+  match /assinaturas/{uid} {allow read: if dono(uid);allow write: if false;}
+ }
+}
