@@ -1294,6 +1294,12 @@ onclick="abrirAba('configuracoes')">
     cursor:pointer;">
   📨 Acompanhar no Telegram
 </button>
+ <section style="padding:14px;margin-bottom:16px;border:1px solid #ffffff30;border-radius:10px;">
+ <strong>Avisos de vencimentos neste aparelho</strong>
+ <p id="estadoNotificacoes" role="status" style="font-size:14px;line-height:1.5;">Carregando opção de notificações…</p>
+ <button id="permitirNotificacoes" type="button" style="min-height:44px;background:var(--cor-destaque);border:0;border-radius:8px;padding:10px 14px;">Permitir notificações neste aparelho</button>
+ <button id="desativarNotificacoes" type="button" hidden style="min-height:44px;margin:6px;padding:10px;">Desativar neste aparelho</button>
+ </section>
  <div id="listaContas" class="areaRolavel"></div>
 
 </div>
@@ -5689,6 +5695,7 @@ function diagnosticoHome(){
 </script>
   <script type="module">
 
+import {criarControlesPush} from './notificacoes-push.mjs';
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getAuth,
@@ -5782,6 +5789,7 @@ window.db = db;
 window.setDoc = setDoc;
 window.updateDoc = updateDoc;
 window.getDoc = getDoc;
+const controlesPush=criarControlesPush({auth,db,doc,updateDoc});
 window.doc = doc;
 async function salvarEstadoCompleto(){
 
@@ -5833,6 +5841,7 @@ async function salvarEstadoCompleto(){
 
 window.salvarEstadoCompleto = salvarEstadoCompleto;
 onAuthStateChanged(auth, async (user) => {
+  void controlesPush.refresh();
 
   if (user) {
 
@@ -5954,6 +5963,7 @@ onAuthStateChanged(auth, async (user) => {
     verificarResetMensalCategorias();
     atualizarTelaCategorias();
     contas = dados.contas || [];
+    if(new URLSearchParams(location.search).get('aba')==='contas')setTimeout(()=>abrirAba('contas'),0);
     contaMetaVivaCriadaEm = dados.criadoEm || null;
     telegramChatIdAtual = dados.telegramChatId || null;
     desafios = dados.desafios || [];
@@ -6043,6 +6053,7 @@ async function createAccount(){
 
 window.createAccount = createAccount;
 async function logout(){
+  try{await controlesPush.deactivate();}catch{}
   await signOut(auth);
   resetarEstadoLocal();
 }

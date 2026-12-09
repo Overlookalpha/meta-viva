@@ -1,0 +1,30 @@
+name: Notificações de contas no aparelho
+on:
+  schedule:
+    - cron: '12,42 * * * *'
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - '.github/scripts/push_contas.py'
+      - '.github/workflows/push-contas.yml'
+concurrency:
+  group: meta-viva-web-push
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  avisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'firebase-admin>=6,<8' 'pywebpush>=2,<3' 'requests>=2,<3'
+      - name: Enviar somente para aparelhos autorizados
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          WEB_PUSH_PRIVATE_KEY: ${{ secrets.WEB_PUSH_PRIVATE_KEY }}
+        run: python .github/scripts/push_contas.py
