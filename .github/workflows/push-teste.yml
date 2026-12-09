@@ -1,0 +1,34 @@
+name: Conferir notificação de um aparelho
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [diagnostico, teste]
+        default: diagnostico
+      account_hash:
+        required: true
+        type: string
+      device:
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  conferir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'firebase-admin>=6,<8' 'pywebpush>=2,<3' 'requests>=2,<3'
+      - name: Conferir somente o aparelho escolhido
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          WEB_PUSH_PRIVATE_KEY: ${{ secrets.WEB_PUSH_PRIVATE_KEY }}
+          PUSH_MODE: ${{ inputs.mode }}
+          TARGET_ACCOUNT_HASH: ${{ inputs.account_hash }}
+          TARGET_DEVICE: ${{ inputs.device }}
+        run: python .github/scripts/push_teste.py
