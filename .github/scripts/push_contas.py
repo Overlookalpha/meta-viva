@@ -79,7 +79,7 @@ def main():
      if (latest.get('webPushSubscriptions',{}).get(device_id) or {}).get('active') is not True:continue
      with SafeSession() as session:
       webpush(subscription_info=sub,data=json.dumps({'kind':'contas','count':summary['count']}),vapid_private_key=path,
-       vapid_claims={'sub':'https://overlookalpha.github.io/meta-viva/'},ttl=3600,timeout=15,requests_session=session)
+       vapid_claims={'sub':'https://overlookalpha.github.io'},ttl=3600,timeout=15,requests_session=session)
      ledger.set({'day':day,'signature':summary['signature'],'sentAt':firestore.SERVER_TIMESTAMP});sent+=1
     except WebPushException as error:
      failed+=1

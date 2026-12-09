@@ -34,7 +34,7 @@ def main():
  try:
   os.chmod(path,0o600)
   with SafeSession() as session:
-   response=webpush(subscription_info=sub,data=json.dumps({'kind':'teste'}),vapid_private_key=path,vapid_claims={'sub':'https://overlookalpha.github.io/meta-viva/'},ttl=300,timeout=15,requests_session=session)
+   response=webpush(subscription_info=sub,data=json.dumps({'kind':'teste'}),vapid_private_key=path,vapid_claims={'sub':'https://overlookalpha.github.io'},ttl=300,timeout=15,requests_session=session)
   print('PUSH_RESULT '+json.dumps({'accepted':True,'http_status':response.status_code,'sent':1}))
  except WebPushException as error:
   code=error.response.status_code if error.response is not None else None

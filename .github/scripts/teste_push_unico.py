@@ -26,7 +26,7 @@ try:
    if (latest.get('webPushSubscriptions',{}).get(did) or {}).get('active') is not True:continue
    try:
     with SafeSession() as session:
-     webpush(subscription_info=sub,data=json.dumps({'kind':'teste'}),vapid_private_key=path,vapid_claims={'sub':'https://overlookalpha.github.io/meta-viva/'},ttl=300,timeout=15,requests_session=session)
+     webpush(subscription_info=sub,data=json.dumps({'kind':'teste'}),vapid_private_key=path,vapid_claims={'sub':'https://overlookalpha.github.io'},ttl=300,timeout=15,requests_session=session)
     sent+=1
    except WebPushException:failed+=1
  print('TESTE_UNICO aparelhos='+str(len(seen))+' aceitos='+str(sent)+' falhas='+str(failed))
