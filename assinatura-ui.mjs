@@ -1,0 +1,21 @@
+const API='https://mv-webhook-isaias-2026.netlify.app';
+export function criarAssinaturaUI({auth,db,doc,onSnapshot}){
+ let stop=null,timer=null,uid=null,view=null,busy=false,checking=false,generation=0;
+ const status=document.getElementById('assinaturaEstado'),manage=document.getElementById('gerenciarAssinatura'),subscribe=document.getElementById('assinarStripeSeguro');
+ const say=text=>{if(status)status.textContent=text;const p=document.getElementById('assinaturaEstadoPaywall');if(p)p.textContent=text;};
+ async function request(action){const user=auth.currentUser;if(!user)throw Error('Entre na sua conta.');const token=await user.getIdToken();const r=await fetch(API+'/assinatura/'+action,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000)});const result=await r.json();if(!r.ok)throw Error(result.erro==='teste_restrito'?'Cobranças reais ainda estão desativadas. O teste está restrito à conta fictícia autorizada.':result.erro==='sem_assinatura'?'Ainda não há assinatura de teste para gerenciar.':'Não foi possível consultar a assinatura de teste. Tente novamente.');return result;}
+ function render(){
+  if(!view){say('Não foi possível consultar a assinatura. Seu histórico foi preservado.');if(subscribe)subscribe.disabled=true;return;}
+  if(subscribe){subscribe.disabled=!view.testAllowed;subscribe.textContent=view.testAllowed?'Assinar em modo de teste — sem cobrança real':'Assinatura em preparação — cobranças reais desativadas';}
+  for(const button of [manage,document.getElementById('gerenciarAssinaturaPaywall')])if(button)button.disabled=!view.testAllowed||!view.subscription;
+  if(!view.testAllowed){say('Cobranças reais desativadas. Os testes usam uma conta fictícia separada.');return;}
+  const s=view.subscription,end=s?.periodEnd?new Date(s.periodEnd).toLocaleString('pt-PT'):'';
+  say(!s?'Modo de teste: nenhuma assinatura fictícia confirmada.':s.active?`Assinatura de teste ativa${end?' até '+end:''}.${s.cancelAtPeriodEnd?' Cancelamento agendado para o fim do período.':''} Nenhuma cobrança real.`:`Assinatura de teste: ${s.status||'aguardando confirmação'}. Nenhuma cobrança real.`);
+ }
+ async function refresh(){if(checking||!uid||auth.currentUser?.uid!==uid)return view;const version=generation,owner=uid;checking=true;try{const next=await request('status');if(version!==generation||auth.currentUser?.uid!==owner)return null;const changed=view?.testAllowed&&next.testAllowed&&!!view.subscription?.active!==!!next.subscription?.active;view=next;render();if(changed)location.reload();return view;}catch{say('Não foi possível verificar a assinatura agora. O acesso não foi confirmado pelo pagamento de retorno.');return null;}finally{if(version===generation)checking=false;}}
+ function disconnect(){generation++;checking=false;stop?.();if(timer)clearInterval(timer);stop=null;timer=null;uid=null;view=null;}
+ async function connect(user){disconnect();uid=user.uid;const result=await refresh();if(result?.testAllowed){let initial=true;stop=onSnapshot(doc(db,'stripeTesteAssinaturas',uid),()=>{if(initial){initial=false;return;}void refresh();},()=>say('A atualização da assinatura não ficou disponível. Use Verificar assinatura.'));timer=setInterval(()=>void refresh(),45000);}return result;}
+ async function navigate(action){if(busy)return;busy=true;const owner=auth.currentUser?.uid;try{const result=await request(action);if(auth.currentUser?.uid!==owner)throw Error('A conta mudou. Tente novamente.');const url=new URL(result.url);const expected=action==='checkout'?'checkout.stripe.com':'billing.stripe.com';if(url.protocol!=='https:'||url.hostname!==expected)throw Error('Link de assinatura inválido.');location.assign(url.href);}catch(e){say(e.message);alert(e.message);}finally{busy=false;}}
+ for(const button of [manage,document.getElementById('gerenciarAssinaturaPaywall')])button?.addEventListener('click',()=>void navigate('portal'));document.getElementById('verificarAssinaturaPaywall')?.addEventListener('click',()=>void refresh());document.getElementById('verificarAssinatura')?.addEventListener('click',()=>void refresh());
+ return {connect,disconnect,checkout:()=>navigate('checkout'),portal:()=>navigate('portal'),refresh};
+}

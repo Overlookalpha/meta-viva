@@ -1,0 +1,11 @@
+# Site Netlify do backend de assinatura (hoje: mv-webhook-isaias-2026).
+# Base directory na Netlify: services/stripe-webhook
+# NÃO conectar ao Git/publicar sem autorização — ver docs/v2/ASSINATURA.md.
+
+[build]
+  command = "echo 'sem build'"
+  publish = "public"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"

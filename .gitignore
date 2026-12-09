@@ -1,0 +1,6 @@
+firestore-debug.log
+firebase-debug.log
+**/.netlify/
+**/__pycache__/
+.env
+.env.*
