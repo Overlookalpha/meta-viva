@@ -1,14 +1,41 @@
 {
- "date":"2026-12-09",
- "live_enabled":false,
- "deployed_backend":"https://mv-webhook-isaias-2026.netlify.app",
- "deployed_backend_id":"6b194ff1d51d861d80dc87f2",
- "rollback_backend_id":"6ab55f2dcd7f2eb7396533ea",
- "rules_project":"meta-viva",
- "existing_user_documents_modified":false,
- "test_collections":["stripeTesteAssinaturas","stripeTesteClientes","stripeTesteEventos"],
- "sandbox_pending":["login no Stripe","chave de API de teste privada no servidor","preço de teste","conta fictícia autorizada","verificar eventos do webhook e portal no Stripe","executar compra, renovação e cancelamento no sandbox"],
- "completed":["regras de campos protegidos no servidor","cadastro com horário do servidor","HMAC e rejeição de LIVE","cliente vinculado ao token autenticado","estado confirmado pelo Stripe","expiração e cancelamento no fim do período","eventos concorrentes, repetidos e antigos","retorno da página não confirma pagamento","sem publicação de chaves"],
- "new_tests_passed":14,
- "credentials_in_repository":false
+  "date": "2026-12-09",
+  "live_enabled": false,
+  "deployed_backend": "https://mv-webhook-isaias-2026.netlify.app",
+  "deployed_backend_id": "6b19514b409ae26fefe1d6c6",
+  "rollback_backend_id": "6ab55f2dcd7f2eb7396533ea",
+  "rules_project": "meta-viva",
+  "existing_user_documents_modified": false,
+  "test_collections": [
+    "stripeTesteAssinaturas",
+    "stripeTesteClientes",
+    "stripeTesteEventos"
+  ],
+  "sandbox_pending": [
+    "login no Stripe",
+    "chave de API de teste privada no servidor",
+    "preço de teste",
+    "conta fictícia autorizada",
+    "verificar eventos do webhook e portal no Stripe",
+    "executar compra, renovação e cancelamento no sandbox"
+  ],
+  "new_tests_passed": 17,
+  "credentials_in_repository": false,
+  "implemented_and_locally_tested": [
+    "regras de campos protegidos no servidor",
+    "cadastro com horário do servidor",
+    "HMAC e rejeição de LIVE",
+    "cliente vinculado ao token autenticado",
+    "estado confirmado pelo Stripe",
+    "expiração e cancelamento no fim do período",
+    "eventos concorrentes, repetidos e antigos",
+    "retorno da página não confirma pagamento",
+    "sem publicação de chaves"
+  ],
+  "cloud_checks": [
+    "rotas exigem autenticação (401)",
+    "origem exata do Meta Viva permitida",
+    "webhook sem assinatura rejeitado (400)",
+    "regras de campos e acesso publicadas"
+  ]
 }

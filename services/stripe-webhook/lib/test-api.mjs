@@ -19,7 +19,16 @@ export function createTestAPI({action,env,fs,keys=criarProvedorDeChaves(),stripe
     const map=await database.ler(COLLECTIONS.customers+'/'+state.stripeCustomerId);if(map?.uid!==user.uid)throw Error('Cliente divergente');
     const subs=await stripe('/subscriptions?customer='+encodeURIComponent(state.stripeCustomerId)+'&status=all&limit=5&expand[]=data.latest_invoice');
     const latest=(subs.data||[]).filter(s=>s.livemode===false).sort((a,b)=>b.created-a.created)[0];
-    if(latest){const snapshot=accessSnapshot(latest,now());if(snapshot.stripeCustomerId!==state.stripeCustomerId)throw Error('Cliente divergente');state={...state,...snapshot};}
+    if(latest){
+     const snapshot=accessSnapshot(latest,now());if(snapshot.stripeCustomerId!==state.stripeCustomerId)throw Error('Cliente divergente');
+     const reconciled=await database.emTransacao(async tx=>{
+      const current=await tx.ler(path);if(current?.stripeCustomerId!==snapshot.stripeCustomerId)throw Error('Cliente divergente');
+      if(Number(current.stripeCriadoEm||0)>snapshot.stripeCriadoEm)return {escritas:[],effective:current};
+      const normalized=v=>v instanceof Date?v.getTime():v;
+      if(Object.entries(snapshot).every(([k,v])=>normalized(current[k])===normalized(v)))return {escritas:[],effective:current};
+      return {effective:{...current,...snapshot},escritas:[{caminho:path,mesclar:true,campos:{...snapshot,atualizadoEm:new Date(now())}}]};
+     });state=reconciled.effective||{...state,...snapshot};
+    }
    }
    if(action==='status')return respond(req,200,{testMode:true,testAllowed:true,subscription:state?{active:!!state.ativa,status:state.status,periodEnd:state.periodoAtualFim?.toISOString?.()||null,cancelAtPeriodEnd:!!state.cancelarNoFimDoPeriodo}:null});
    if(action==='portal'){

@@ -3,13 +3,21 @@ service cloud.firestore {
  match /databases/{database}/documents {
   function dono(uid){return request.auth != null && request.auth.uid == uid;}
   function protegidos(){return ['assinaturaAtiva','stripeCustomerId','stripeSubscriptionId','assinatura','premium','plano','criadoEm','email','v2_ativo','telegramChatId','telegramConectadoEm'];}
+  function acessoFinanceiro(uid){
+   let u=resource.data;
+   let teste=/databases/$(database)/documents/stripeTesteAssinaturas/$(uid);
+   return !('criadoEm' in u) || (('assinaturaAtiva' in u) && u.assinaturaAtiva == true)
+    || (('criadoEm' in u) && u.criadoEm is timestamp && (u.criadoEm < timestamp.value(1788730366000) || request.time < u.criadoEm + duration.value(24,'h')))
+    || (exists(teste) && get(teste).data.ativa == true && get(teste).data.livemode == false && get(teste).data.periodoAtualFim > request.time);
+  }
   match /usuarios/{uid} {
    allow read: if dono(uid);
    allow create: if dono(uid)
     && !request.resource.data.keys().hasAny(['assinaturaAtiva','stripeCustomerId','stripeSubscriptionId','assinatura','premium','plano','v2_ativo','telegramChatId','telegramConectadoEm'])
     && request.resource.data.criadoEm == request.time
     && request.resource.data.email == request.auth.token.email;
-   allow update: if dono(uid) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(protegidos());
+   allow update: if dono(uid) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(protegidos())
+    && (acessoFinanceiro(uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['webPushSubscriptions','telegramLinkCode']));
    allow delete: if false;
   }
   match /stripeTesteAssinaturas/{uid} {allow read: if dono(uid);allow write: if false;}

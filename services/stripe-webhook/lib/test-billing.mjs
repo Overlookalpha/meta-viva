@@ -20,7 +20,7 @@ export function accessSnapshot(sub,now=Date.now()){
  const paid=sub.latest_invoice?.paid===true||sub.latest_invoice?.status==='paid';
  const active=sub.status==='active'&&paid&&end>now;
  const trial=sub.status==='trialing'&&Number(sub.trial_end)*1000>now;
- return {ativa:active||trial,status:String(sub.status||'desconhecido'),stripeCustomerId:id(sub.customer),stripeSubscriptionId:sub.id,periodoAtualFim:new Date(end||0),cancelarNoFimDoPeriodo:!!sub.cancel_at_period_end,precoId:item?.price?.id||null,livemode:false};
+ return {stripeCriadoEm:Number(sub.created||0),ativa:active||trial,status:String(sub.status||'desconhecido'),stripeCustomerId:id(sub.customer),stripeSubscriptionId:sub.id,periodoAtualFim:new Date(end||0),cancelarNoFimDoPeriodo:!!sub.cancel_at_period_end,precoId:item?.price?.id||null,livemode:false};
 }
 export async function resolveSubscription(event,stripe){
  if(event.livemode!==false)throw Error('Evento LIVE ou sem modo explícito recusado');
